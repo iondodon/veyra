@@ -1,5 +1,5 @@
 {
-  "summary": "Simplified the README into a short guide to starting, connecting, using, and recovering Veyra.",
-  "instructions": "Read README.md for the quick start. Run ./supervisor/supervisor, open http://localhost:3000, and choose your service in Settings. Recovery remains at http://127.0.0.1:3001 on the Veyra computer.",
+  "summary": "Claude subscription sign-in now finishes in the browser on its own, with no code to paste.",
+  "instructions": "On the computer running Veyra, choose Continue with Claude (or say \"Use my Claude subscription\") and approve access in the browser that opens. The page returns to Claude Code on this computer and Veyra connects automatically; you will not be asked to paste a code. If your Claude Code version only offers a paste-a-code link, Veyra now says so within seconds instead of waiting five minutes; update Claude Code and try again. Tested with automated tests and a live link check against Claude Code 2.1.288; completing a real sign-in needs your Claude account.",
   "links": []
 }

@@ -4,13 +4,19 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from claude_subscription import ClaudeSubscriptionAuth, ClaudeSubscriptionProvider
+from claude_subscription import ClaudeSubscriptionAuth, ClaudeSubscriptionProvider, sign_in_callback
 from providers import ProviderConfigError, create_provider
+
+
+AUTHORIZE = "https://claude.com/cai/oauth/authorize?state=fixture&code_challenge=fixture&redirect_uri="
+LOCAL_URL = AUTHORIZE + "http%3A%2F%2Flocalhost%3A45454%2Fcallback"
+MANUAL_URL = AUTHORIZE + "https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback"
 
 
 class ClaudeSubscriptionTests(unittest.TestCase):
@@ -117,7 +123,7 @@ class ClaudeSubscriptionTests(unittest.TestCase):
         # A real local subprocess exercises pipe parsing, OSC hyperlinks and
         # timeout cleanup. No network calls or real credentials are involved.
         script = self.root / "fixture-cli.py"
-        url = "https://claude.com/cai/oauth/authorize?state=fixture&code_challenge=fixture"
+        url = LOCAL_URL
         script.write_text("import sys\n"
                           "if 'status' in sys.argv:\n"
                           " print('{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}')\n"
@@ -129,6 +135,56 @@ class ClaudeSubscriptionTests(unittest.TestCase):
         notices = []
         self.auth.login(notify=notices.append, timeout=3)
         self.assertEqual(notices, [url])
+
+    def test_only_links_that_finish_through_the_local_callback_are_usable(self):
+        self.assertEqual(sign_in_callback(LOCAL_URL), "local")
+        self.assertEqual(sign_in_callback(AUTHORIZE + "http%3A%2F%2F127.0.0.1%3A45454%2Fcallback"), "local")
+        self.assertEqual(sign_in_callback(LOCAL_URL.replace("claude.com/cai", "claude.ai")), "local")
+        self.assertEqual(sign_in_callback(MANUAL_URL), "manual")
+        self.assertEqual(sign_in_callback(AUTHORIZE + "https%3A%2F%2Flocalhost%3A45454%2Fcallback"), "manual")
+        self.assertEqual(sign_in_callback(AUTHORIZE + "http%3A%2F%2Flocalhost%2Fcallback"), "manual")
+        for url in (LOCAL_URL.replace("claude.com", "evil.example"),
+                    LOCAL_URL.replace("https://", "http://"),
+                    LOCAL_URL.replace("claude.com", "user@claude.com"),
+                    LOCAL_URL.replace("claude.com", "claude.com:8443"),
+                    LOCAL_URL.replace("/cai/oauth/authorize", "/oauth/other"),
+                    "https://claude.com/cai/oauth/authorize?state=fixture",
+                    LOCAL_URL + "&redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcallback"):
+            self.assertIsNone(sign_in_callback(url), url)
+
+    def test_browser_handoff_link_is_opened_instead_of_paste_code_link(self):
+        # Like Claude Code: hand the loopback link to $BROWSER, then print a
+        # fallback link whose code Veyra has no way to paste back.
+        script = self.root / "fixture-browser.py"
+        script.write_text("import os, subprocess, sys\n"
+                          "if 'status' in sys.argv:\n"
+                          " print('{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}')\n"
+                          " sys.exit()\n"
+                          f"subprocess.run([os.environ['BROWSER'], {LOCAL_URL!r}], check=True)\n"
+                          f"print('If the browser didn\\'t open, visit: {MANUAL_URL}', flush=True)\n"
+                          "print('https://evil.example/oauth/authorize?token=private', flush=True)\n")
+        self.auth.command = lambda *args: [sys.executable, str(script), *args]
+        notices = []
+        self.auth.login(notify=notices.append, timeout=5)
+        self.assertEqual(notices, [LOCAL_URL])
+        self.assertEqual(self.auth.env["BROWSER"], "/bin/true")
+        self.assertEqual(list(self.auth.directory.glob(".veyra-sign-in-*")), [])
+
+    def test_paste_code_only_link_fails_clearly_instead_of_waiting(self):
+        script = self.root / "fixture-manual.py"
+        script.write_text("import time\n"
+                          f"print({MANUAL_URL!r}, flush=True)\n"
+                          "time.sleep(60)\n")
+        self.auth.command = lambda *args: [sys.executable, str(script)]
+        notices = []
+        started = time.monotonic()
+        with patch("claude_subscription.MANUAL_LINK_GRACE_SECONDS", .2), \
+             self.assertRaisesRegex(ProviderConfigError, "Update Claude Code"):
+            self.auth.login(notify=notices.append, timeout=10)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(notices, [])
+        self.assertIsNone(self.auth._login_process)
+        self.assertEqual(list(self.auth.directory.glob(".veyra-sign-in-*")), [])
 
     def test_login_timeout_cleans_up_child_and_reports_retry(self):
         script = self.root / "fixture-timeout.py"
@@ -154,7 +210,7 @@ class ClaudeSubscriptionTests(unittest.TestCase):
     def test_cancel_login_stops_child_before_returning(self):
         script = self.root / "fixture-cancel.py"
         script.write_text("import time\n"
-                          "print('https://claude.com/cai/oauth/authorize?state=fixture', flush=True)\n"
+                          f"print({LOCAL_URL!r}, flush=True)\n"
                           "time.sleep(60)\n")
         self.auth.command = lambda *args: [sys.executable, str(script)]
         ready = threading.Event()

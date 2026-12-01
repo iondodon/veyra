@@ -12,10 +12,12 @@ from pathlib import Path
 import re
 import selectors
 import shutil
+import shlex
 import subprocess
+import tempfile
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 import uuid
 
 from providers import ProviderConfigError, ProviderResponse, ShellAction, ShellCall, THREAD_HISTORY_LIMIT
@@ -23,6 +25,36 @@ from providers import ProviderConfigError, ProviderResponse, ShellAction, ShellC
 
 DEFAULT_MODEL = "sonnet"
 LOGIN_HELP = "Choose Continue with Claude to sign in with your Claude subscription."
+SIGN_IN_URL = r"https://[^\s\x00-\x20\x7f]+"
+# Claude Code hands its browser the link first, then prints a paste-a-code fallback.
+# If only the fallback appears, fail clearly instead of waiting out the timeout.
+MANUAL_LINK_GRACE_SECONDS = 15
+
+
+def sign_in_callback(url):
+    """Classify an official Claude authorization URL by where it returns the code.
+
+    "local": Claude Code's loopback server receives the code, so sign-in finishes
+    in the browser on the Veyra computer. "manual": the browser shows a code to
+    paste into Claude Code, which Veyra's background sign-in cannot accept.
+    None: not an official authorization URL.
+    """
+    try:
+        parsed = urlsplit(url)
+        if (parsed.scheme != "https" or parsed.hostname not in ("claude.com", "claude.ai")
+                or parsed.port is not None or parsed.username or parsed.password
+                or parsed.path not in ("/cai/oauth/authorize", "/oauth/authorize")):
+            return None
+        redirects = parse_qs(parsed.query).get("redirect_uri", [])
+        if len(redirects) != 1:
+            return None
+        redirect = urlsplit(redirects[0])
+        if (redirect.scheme == "http" and redirect.hostname in ("localhost", "127.0.0.1")
+                and redirect.port and redirect.path == "/callback"):
+            return "local"
+    except ValueError:
+        return None
+    return "manual"
 REPLY_SCHEMA = {
     "type": "object",
     "properties": {
@@ -109,20 +141,56 @@ class ClaudeSubscriptionAuth:
             if self._login_cancelled.is_set() or (cancel_event is not None and cancel_event.is_set()):
                 raise ProviderConfigError("Claude sign-in cancelled.")
         process = None
+        capture = None
+        announced = set()
+        manual_seen_at = None
+
+        def offer(url):
+            # Only a loopback-callback link can finish without a pasted code.
+            nonlocal manual_seen_at
+            kind = sign_in_callback(url)
+            if kind == "manual" and manual_seen_at is None:
+                manual_seen_at = time.monotonic()
+            if kind == "local" and url not in announced:
+                announced.add(url)
+                check_cancelled()
+                notify(url)
+
         try:
+            # Claude Code passes its loopback-callback link to $BROWSER. Record it
+            # in a private directory so Veyra can open it on the host instead.
+            capture = tempfile.TemporaryDirectory(dir=self.directory, prefix=".veyra-sign-in-",
+                                                  ignore_cleanup_errors=True)
+            handoff = Path(capture.name) / "urls"
+            opener = Path(capture.name) / "open-sign-in"
+            descriptor = os.open(opener, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as script:
+                script.write("#!/bin/sh\nprintf '%s\\n' \"$@\" >> " + shlex.quote(str(handoff)) + "\n")
             with self._login_lock:
                 check_cancelled()
                 process = subprocess.Popen(self.command("auth", "login", "--claudeai"),
-                    env=self.env, cwd=self.directory, stdin=subprocess.DEVNULL,
+                    env={**self.env, "BROWSER": str(opener)}, cwd=self.directory, stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, umask=0o077)
                 self._login_process = process
             deadline = time.monotonic() + timeout
             pending = ""
-            announced = set()
             with selectors.DefaultSelector() as selector:
                 selector.register(process.stdout, selectors.EVENT_READ)
                 while time.monotonic() < deadline:
                     check_cancelled()
+                    try:
+                        with open(handoff, "rb") as handed:
+                            received = handed.read(65536).decode("utf-8", "replace")
+                    except FileNotFoundError:
+                        received = ""
+                    # Ignore a final line the opener may still be writing.
+                    for line in received[:received.rfind("\n") + 1].splitlines():
+                        if re.fullmatch(SIGN_IN_URL, line.strip()):
+                            offer(line.strip())
+                    if (not announced and manual_seen_at is not None
+                            and time.monotonic() - manual_seen_at >= MANUAL_LINK_GRACE_SECONDS):
+                        raise ProviderConfigError("Claude Code didn't provide a sign-in link that Veyra can "
+                                                  "complete. Update Claude Code and try again. " + LOGIN_HELP)
                     if not selector.select(timeout=min(.5, max(0, deadline - time.monotonic()))):
                         continue
                     chunk = os.read(process.stdout.fileno(), 4096)
@@ -131,15 +199,8 @@ class ClaudeSubscriptionAuth:
                     pending = (pending + chunk.decode("utf-8", "replace"))[-32768:]
                     # Claude Code prints OSC hyperlinks as well as plain URLs.
                     # Only publish complete authorization URLs, never raw logs.
-                    for match in re.finditer(r"https://[^\s\x00-\x20\x7f]+(?=[\s\x00-\x20\x7f])", pending):
-                        url = match[0]
-                        parsed = urlsplit(url)
-                        if (parsed.hostname in ("claude.com", "claude.ai")
-                                and parsed.path in ("/cai/oauth/authorize", "/oauth/authorize")
-                                and not parsed.username and not parsed.password and url not in announced):
-                            announced.add(url)
-                            check_cancelled()
-                            notify(url)
+                    for match in re.finditer(SIGN_IN_URL + r"(?=[\s\x00-\x20\x7f])", pending):
+                        offer(match[0])
             check_cancelled()
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -163,6 +224,8 @@ class ClaudeSubscriptionAuth:
                 with self._login_lock:
                     if self._login_process is process:
                         self._login_process = None
+            if capture is not None:
+                capture.cleanup()
 
 
 class ClaudeSubscriptionProvider:
