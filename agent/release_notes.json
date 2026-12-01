@@ -1,5 +1,5 @@
 {
-  "summary": "Claude subscription sign-in now finishes in the browser on its own, with no code to paste.",
-  "instructions": "On the computer running Veyra, choose Continue with Claude (or say \"Use my Claude subscription\") and approve access in the browser that opens. The page returns to Claude Code on this computer and Veyra connects automatically; you will not be asked to paste a code. If your Claude Code version only offers a paste-a-code link, Veyra now says so within seconds instead of waiting five minutes; update Claude Code and try again. Tested with automated tests and a live link check against Claude Code 2.1.288; completing a real sign-in needs your Claude account.",
-  "links": []
+  "summary": "Veyra has a new look built around your working log with it, and this band marks each new version it becomes.",
+  "instructions": "Chat now reads as one log. A rail down the left marks each entry: a jade ring for your requests, Veyra's mark for its replies, a dark square for commands, a resin diamond for permission requests and a rust dot for problems. Veyra answers in a serif face and you write in a sans face. Permission requests list the exact commands, with buttons such as \"Run 2 commands\" and \"Don't run\". Whenever Veyra restarts as a new version, a band like this one shows the version id and what changed; the top bar also shows the running version. Settings sits under the message box and opens as a drawer (a bottom sheet on phones); your active service is selected, and Escape, the X or a click outside closes it. Fonts are bundled, so the chat looks the same offline and on your phone, and the design rules are written down in agent/DESIGN.md. All tests pass.",
+  "links": [{"label": "Chat", "path": "/"}]
 }

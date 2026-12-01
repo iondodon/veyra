@@ -13,6 +13,9 @@ const apiDialog = document.querySelector("#api-dialog");
 const apiForm = document.querySelector("#api-form");
 const apiStatus = document.querySelector("#api-status");
 const apiKey = document.querySelector("#api-key");
+const settings = document.querySelector(".settings");
+// Events present when the page opens are history; only later ones may animate.
+let firstLoad = true;
 let cursor = 0;
 let state = {ready: false, busy: false, approval_id: null};
 let posting = false;
@@ -81,7 +84,7 @@ layoutObserver.observe(composerFooter);
 syncViewport();
 
 window.VeyraUpdates.configure({poll: false,
-  canReload: () => !input.value && !posting && !passwordSaving && !keySaving});
+  canReload: () => !settings.open && !input.value && !posting && !passwordSaving && !keySaving});
 window.addEventListener("veyra:update", refreshControls);
 
 function requestHeaders(json = false) {
@@ -98,15 +101,24 @@ function refreshControls() {
   });
   activity.textContent = (window.VeyraUpdates.pending ? "An update is ready. Finish your draft or close settings to load it automatically." : notice) || (!connected ? "Reconnecting to Veyra…" : !state.ready ?
     "Veyra is starting…" : state.busy ? "Veyra is working…" : state.approval_id ?
-    "Review the requested commands and approve or deny them." : "");
+    "Veyra is waiting for your answer on the commands above." : "");
   connection.textContent = connected && state.ready ? "Connected" : connected ? "Starting" : "Reconnecting";
   connection.classList.toggle("online", connected && state.ready);
   document.querySelector("#password-reminder").hidden = !state.password_is_default;
   document.body.classList.toggle("password-required", Boolean(state.password_is_default));
   const configuration = state.configuration || {};
   const label = {chatgpt: "ChatGPT subscription", claude: "Claude subscription", openai: "OpenAI API", anthropic: "Anthropic API"}[configuration.provider];
-  document.querySelector("#model-status").textContent = label ?
-    label + (configuration.model ? " · " + configuration.model : " · awaiting setup") : "Choose a service to begin";
+  const serviceStatus = label ?
+    label + (configuration.model ? ", " + configuration.model : ", waiting for sign-in") : "No service chosen yet";
+  document.querySelector("#model-status").textContent = serviceStatus;
+  document.querySelector("#settings-status").textContent = serviceStatus;
+  document.querySelector("#version").textContent =
+    /^[0-9a-f]{7,40}$/.test(state.commit || "") ? "version " + state.commit.slice(0, 7) : "";
+  document.querySelectorAll("[data-provider]").forEach(button => {
+    const active = button.dataset.provider === configuration.provider;
+    button.classList.toggle("active", active);
+    if (active) button.setAttribute("aria-current", "true"); else button.removeAttribute("aria-current");
+  });
   const needsSignIn = ["chatgpt", "claude"].includes(configuration.provider) && !configuration.connected;
   const signInLabel = configuration.provider === "claude" ? "Continue with Claude" : "Continue with ChatGPT";
   document.querySelectorAll("[data-signin-link]").forEach(link => {
@@ -148,13 +160,40 @@ function appendMessage(event) {
   article.classList.add("message");
   article.classList.add(["user", "assistant", "system", "tool"].includes(event.role) ? event.role : "system");
   if (event.kind === "approval") article.classList.add("approval");
+  article.dataset.kind = /^[a-z_]{1,32}$/.test(event.kind || "") ? event.kind : "message";
   const label = document.createElement("div");
   label.className = "label";
-  label.textContent = {user: "You", assistant: "Veyra", system: "Veyra", tool: "Command output"}[event.role] || "Veyra";
+  let text = String(event.text || "");
+  let commandCount = 0;
+  let milestoneTitle = "";
+  if (event.kind === "approval") {
+    // "Veyra wants to run these commands:" heads the list; the slip states it with a count instead.
+    text = text.replace(/^Veyra wants to run these commands:\s*/, "");
+    commandCount = text.split("\n").filter(line => line.startsWith("$ ")).length || 1;
+  }
+  if (event.kind === "update") {
+    // Release notes arrive as "Ready to use: <summary>\n\n<instructions>".
+    const match = text.match(/^Ready to use: ([^\n]+)\n*([\s\S]*)$/);
+    if (match) { milestoneTitle = match[1]; text = match[2]; }
+  }
+  const commands = commandCount === 1 ? "1 command" : commandCount + " commands";
+  label.textContent = {
+    approval: "Veyra wants to run " + commands + " on this computer",
+    update: /^[0-9a-f]{7,40}$/.test(event.commit || "") ? "Veyra is now version " + event.commit.slice(0, 7) : "Veyra has a new version",
+    error: "Veyra ran into a problem", command: "Command", output: "Output",
+  }[event.kind] || {user: "You", assistant: "Veyra", system: "Veyra", tool: "Command output"}[event.role] || "Veyra";
   const body = document.createElement("div");
   body.className = "body";
-  appendText(body, event.text);
-  article.append(label, body);
+  appendText(body, text);
+  article.append(label);
+  if (milestoneTitle) {
+    const title = document.createElement("p");
+    title.className = "milestone-title";
+    title.textContent = milestoneTitle;
+    article.append(title);
+  }
+  if (event.kind === "update" && !firstLoad) article.classList.add("arrived");
+  article.append(body);
   if (event.kind === "update" && Array.isArray(event.links)) {
     const actions = document.createElement("div");
     actions.className = "setup-actions";
@@ -172,7 +211,7 @@ function appendMessage(event) {
   if (event.kind === "approval") {
     const actions = document.createElement("div");
     actions.className = "approval-actions";
-    for (const [command, title] of [["Approve these commands.", "Approve commands"], ["Deny these commands.", "Deny"]]) {
+    for (const [command, title] of [["Approve these commands.", "Run " + commands], ["Deny these commands.", "Don’t run"]]) {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = title;
@@ -249,6 +288,7 @@ async function loadEvents() {
       more = data.has_more;
     } while (more);
     connected = true;
+    firstLoad = false;
   } catch (_) { connected = false; }
   refreshControls();
 }
@@ -327,7 +367,7 @@ async function openApiKeys(provider) {
     if (!response.ok) throw new Error(result.error || "Could not load API settings.");
     canSaveKeys = result.can_save_keys;
     document.querySelector("#api-summary").textContent = result.providers.map(item =>
-      item.key_name + ": " + (item.configured ? "configured" : "not set")).join(" · ");
+      item.key_name + ": " + (item.configured ? "saved" : "not saved")).join("; ");
     document.querySelector("#api-key-fields").hidden = !canSaveKeys;
     document.querySelector("#api-local-instructions").hidden = canSaveKeys;
     apiKey.disabled = !canSaveKeys;
@@ -412,6 +452,18 @@ passwordForm.addEventListener("submit", async event => {
     document.querySelector("#password-save").disabled = false;
     document.querySelector("#password-cancel").disabled = false;
     refreshControls();
+  }
+});
+// The settings panel closes from its button, Escape, or a click outside it.
+settings.querySelector(".menu-close").addEventListener("click", () => {
+  settings.open = false;
+  settings.querySelector("summary").focus();
+});
+settings.addEventListener("click", event => { if (event.target === settings) settings.open = false; });
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && settings.open) {
+    settings.open = false;
+    settings.querySelector("summary").focus();
   }
 });
 poll();

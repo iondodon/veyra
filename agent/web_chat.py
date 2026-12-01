@@ -11,6 +11,7 @@ import queue
 import re
 import secrets
 import sqlite3
+import subprocess
 import threading
 from urllib.parse import parse_qs, urlsplit
 
@@ -26,11 +27,25 @@ DEFAULT_PASSWORD = "veyra"
 ASSETS = Path(__file__).resolve().parent
 
 
+def running_commit(root):
+    """The checked-out commit this agent runs from, or None outside a Git checkout."""
+    try:
+        result = subprocess.run(["git", "--no-optional-locks", "-C", str(root), "rev-parse", "--short=12", "HEAD"],
+                                capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    commit = result.stdout.strip()
+    return commit if result.returncode == 0 and re.fullmatch(r"[0-9a-f]{7,40}", commit) else None
+
+
 class WebChat:
     def __init__(self, root):
         self.release_notes = load_notes(root)
         self.assets = {filename: (ASSETS / filename).read_bytes()
-                       for filename in ("chat.html", "chat.js", "chat.css", "app_updates.js")}
+                       for filename in ("chat.html", "chat.js", "chat.css", "app_updates.js", "veyra-icon.svg")}
+        self.commit = running_commit(root)
+        # Bundled fonts never change within a version, so browsers may cache them.
+        self.fonts = {path.name: path.read_bytes() for path in sorted((ASSETS / "fonts").glob("*.woff2"))}
         directory = Path(root) / "state/chat"
         directory.mkdir(parents=True, exist_ok=True)
         directory.chmod(0o700)
@@ -80,7 +95,7 @@ class WebChat:
                 "cursor": rows[-1][0] if rows else max(after, self.session_after), "has_more": len(rows) == 200,
                 "status": {"ready": self.ready, "busy": self.busy, "approval_id": self.approval_id,
                            "password_is_default": self.network_password == DEFAULT_PASSWORD,
-                           "session_id": self.session_id, "ui_version": self.ui_version,
+                           "session_id": self.session_id, "ui_version": self.ui_version, "commit": self.commit,
                            "configuration": dict(self.configuration)},
             }
 
@@ -191,7 +206,7 @@ class WebChat:
             if self.release_notes and not self.release_announced:
                 self.publish("Ready to use: " + self.release_notes["summary"] + "\n\n" +
                              self.release_notes["instructions"], role="assistant", kind="update",
-                             links=self.release_notes["links"])
+                             links=self.release_notes["links"], commit=self.commit)
                 self.release_announced = True
         elif kind == "done":
             self.busy = False
@@ -268,7 +283,7 @@ class WebChat:
                 expected = base64.b64encode(("veyra:" + chat.network_password).encode())
                 return scheme.lower() == "basic" and secrets.compare_digest(credentials.encode(), expected)
 
-            def respond(self, status, data, content_type="application/json; charset=utf-8"):
+            def respond(self, status, data, content_type="application/json; charset=utf-8", cache="no-store"):
                 body = json.dumps(data).encode() if isinstance(data, dict) else data
                 if content_type.startswith("text/html"):
                     updates = ('<meta name="veyra-ui-version" content="' + chat.ui_version + '">'
@@ -280,7 +295,7 @@ class WebChat:
                 self.send_response(status)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
+                self.send_header("Cache-Control", cache)
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
@@ -319,7 +334,11 @@ class WebChat:
                     "/chat.css": ("chat.css", "text/css; charset=utf-8"),
                     "/chat.js": ("chat.js", "text/javascript; charset=utf-8"),
                     "/app-updates.js": ("app_updates.js", "text/javascript; charset=utf-8"),
+                    "/veyra-icon.svg": ("veyra-icon.svg", "image/svg+xml"),
                 }
+                font = parsed.path.removeprefix("/fonts/") if parsed.path.startswith("/fonts/") else None
+                if font in chat.fonts:
+                    return self.respond(200, chat.fonts[font], "font/woff2", cache="private, max-age=604800")
                 if parsed.path not in assets:
                     return self.respond(404, {"error": "Page not found."})
                 filename, content_type = assets[parsed.path]
