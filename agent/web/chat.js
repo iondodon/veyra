@@ -1,0 +1,470 @@
+"use strict";
+// Veyra's chat page: the working log (polled from /api/events), the composer, settings and dialogs.
+
+const $ = selector => document.querySelector(selector);
+const $$ = selector => document.querySelectorAll(selector);
+const log = $("#messages");
+const conversation = $("#conversation");
+const input = $("#message");
+const sendButton = $("#send");
+const settings = $(".settings");
+const apiDialog = $("#api-dialog");
+const passwordDialog = $("#password-dialog");
+
+const SERVICES = {chatgpt: "ChatGPT subscription", claude: "Claude subscription", openai: "OpenAI API", anthropic: "Anthropic API"};
+const SUBSCRIPTIONS = {chatgpt: "ChatGPT", claude: "Claude"};
+const COMMIT = /^[0-9a-f]{7,40}$/;
+
+let status = {ready: false, busy: false, approval_id: null, service: {}};
+let cursor = 0;
+let connected = false;
+let historyLoaded = false;  // Entries already there when the page opens never animate.
+let notice = "";
+let authorization = "";     // Set after a password change, so this tab stays signed in.
+let polling = Promise.resolve();
+const saving = {message: false, password: false, key: false};
+
+// The log -------------------------------------------------------------------------------
+
+function entry(event) {
+  const article = document.createElement("article");
+  const role = ["user", "assistant", "system", "tool"].includes(event.role) ? event.role : "system";
+  article.className = "message " + role;
+  article.dataset.kind = /^[a-z_]{1,32}$/.test(event.kind || "") ? event.kind : "message";
+  const commands = event.kind === "approval" ? approvalCommands(event) : [];
+  const label = element("div", "label", labelFor(event, commands.length));
+  const body = element("div", "body");
+  article.append(label);
+  if (event.kind === "approval") {
+    article.classList.add("approval");
+    appendText(body, commands.map(command => "$ " + command).join("\n"));
+  } else {
+    appendText(body, String(event.text || ""));
+  }
+  if (event.kind === "update") {
+    if (event.title) article.append(element("p", "milestone-title", event.title));
+    if (historyLoaded) article.classList.add("arrived");
+  }
+  article.append(body);
+  if (event.kind === "update") article.append(releaseLinks(event.links));
+  if (event.kind === "approval") article.append(approvalButtons(event.approval_id, commands.length));
+  if (event.kind === "setup" || event.kind === "key_request") setupActions(article, event);
+  return article;
+}
+
+function approvalCommands(event) {
+  if (Array.isArray(event.commands)) return event.commands.map(String);
+  return String(event.text || "").split("\n").filter(line => line.startsWith("$ ")).map(line => line.slice(2));
+}
+
+function labelFor(event, commandCount) {
+  const commands = commandCount === 1 ? "1 command" : commandCount + " commands";
+  return {
+    approval: "Veyra wants to run " + commands + " on this computer",
+    update: COMMIT.test(event.commit || "") ? "Veyra is now version " + event.commit.slice(0, 7) : "Veyra has a new version",
+    error: "Veyra ran into a problem", command: "Command", output: "Output",
+  }[event.kind] || {user: "You", tool: "Command output"}[event.role] || "Veyra";
+}
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function appendText(target, text) {
+  // Model and command output stay plain text; only http(s) addresses become links.
+  let end = 0;
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"']+/g)) {
+    target.append(text.slice(end, match.index));
+    const link = element("a", "", match[0].startsWith("https://auth.openai.com/") ? "Continue with ChatGPT" : match[0]);
+    link.href = match[0];
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    target.append(link);
+    end = match.index + match[0].length;
+  }
+  target.append(text.slice(end));
+}
+
+function releaseLinks(links) {
+  const actions = element("div", "setup-actions");
+  for (const item of Array.isArray(links) ? links : []) {
+    if (typeof item.path !== "string" || !item.path.startsWith("/")) continue;
+    const url = new URL(item.path, window.location.origin);
+    if (url.origin !== window.location.origin) continue;
+    const link = element("a", "", item.label);
+    link.href = url.href;
+    actions.append(link);
+  }
+  return actions;
+}
+
+function approvalButtons(approvalId, count) {
+  const actions = element("div", "approval-actions");
+  const run = element("button", "approve", count === 1 ? "Run 1 command" : "Run " + count + " commands");
+  const skip = element("button", "", "Don’t run");
+  for (const [button, answer] of [[run, "Approve these commands."], [skip, "Deny these commands."]]) {
+    button.type = "button";
+    button.dataset.approval = approvalId;
+    button.addEventListener("click", () => send(answer, approvalId));
+    actions.append(button);
+  }
+  return actions;
+}
+
+function setupActions(article, event) {
+  const actions = element("div", "setup-actions");
+  if (event.kind === "setup") {
+    const link = element("a");
+    link.dataset.signinLink = "";
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.hidden = true;
+    actions.append(link);
+    for (const [service, name] of Object.entries(SUBSCRIPTIONS)) {
+      const button = element("button", "", "Continue with " + name);
+      button.type = "button";
+      button.dataset.subscription = service;
+      button.addEventListener("click", () => send(button.dataset.message));
+      actions.append(button);
+    }
+  }
+  const keys = element("button", "", "Private API key form");
+  keys.type = "button";
+  keys.addEventListener("click", () => openApiKeys(event.provider));
+  actions.append(keys);
+  article.append(actions);
+  if (event.kind === "setup") {
+    const help = element("p", "setup-help", "Sign-in opens in a browser on the computer running Veyra. Finish signing in there.");
+    help.dataset.signinHelp = "";
+    article.append(help);
+  }
+}
+
+// Following the newest entry ------------------------------------------------------------
+
+let following = true;
+let touching = false;
+let touchTimer;
+let conversationHeight = conversation.clientHeight;
+
+function scrollToLatest() {
+  following = true;
+  conversation.scrollTop = conversation.scrollHeight;
+}
+
+conversation.addEventListener("scroll", () => {
+  // A keyboard or composer resize changes the scroll range, not the reader's intent.
+  if (conversation.clientHeight !== conversationHeight) return;
+  following = conversation.scrollHeight - conversation.clientHeight - conversation.scrollTop <= 32;
+}, {passive: true});
+conversation.addEventListener("touchstart", () => { window.clearTimeout(touchTimer); touching = true; }, {passive: true});
+for (const type of ["touchend", "touchcancel"]) {
+  conversation.addEventListener(type, () => { touchTimer = window.setTimeout(() => { touching = false; }, 250); }, {passive: true});
+}
+
+// Phones: size the chat to the visible viewport, so the composer stays above the keyboard.
+let viewportFrame = null;
+let restingHeight = window.innerHeight;
+function syncViewport() {
+  viewportFrame = null;
+  const viewport = window.visualViewport;
+  if (viewport && Math.abs(viewport.scale - 1) > .01) return;  // Let pinch zoom magnify without reflow.
+  const height = viewport ? viewport.height : window.innerHeight;
+  const editing = document.activeElement?.matches("input, textarea, select, [contenteditable='true']");
+  if (!editing && !document.body.classList.contains("keyboard-open")) restingHeight = height;
+  document.body.classList.toggle("keyboard-open", Boolean(editing && restingHeight - height > 120));
+  document.documentElement.style.setProperty("--chat-height", height + "px");
+  document.documentElement.style.setProperty("--chat-top", (viewport ? viewport.offsetTop : 0) + "px");
+}
+function scheduleViewport() {
+  if (viewportFrame === null) viewportFrame = window.requestAnimationFrame(syncViewport);
+}
+for (const target of [window, window.visualViewport]) target?.addEventListener("resize", scheduleViewport);
+window.visualViewport?.addEventListener("scroll", scheduleViewport);
+document.addEventListener("focusin", scheduleViewport);
+document.addEventListener("focusout", scheduleViewport);
+const footer = $("footer");
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty("--composer-height", footer.getBoundingClientRect().height + "px");
+  conversationHeight = conversation.clientHeight;
+  if (following && !touching) scrollToLatest();
+}).observe(conversation);
+syncViewport();
+
+// Status and controls -------------------------------------------------------------------
+
+window.VeyraUpdates.configure({poll: false, canReload: () =>
+  !settings.open && !input.value && !saving.message && !saving.password && !saving.key});
+window.addEventListener("veyra:update", refresh);
+
+function available() {
+  return connected && status.ready && !status.busy && !saving.message && !saving.password && !saving.key;
+}
+
+function serviceLine() {
+  const service = status.service || {};
+  if (!SERVICES[service.provider]) return "No service chosen yet";
+  return SERVICES[service.provider] + (service.model ? ", " + service.model : ", waiting for sign-in");
+}
+
+function activityLine() {
+  if (window.VeyraUpdates.pending) return "An update is ready. Finish your draft or close settings to load it automatically.";
+  if (notice) return notice;
+  if (!connected) return "Reconnecting to Veyra…";
+  if (!status.ready) return "Veyra is starting…";
+  if (status.busy) return "Veyra is working…";
+  return status.approval_id ? "Veyra is waiting for your answer on the commands above." : "";
+}
+
+function refresh() {
+  const open = available();
+  const service = status.service || {};
+  sendButton.disabled = !open || !input.value.trim();
+  $$("[data-message]").forEach(button => { button.disabled = !open; });
+  $$("[data-approval]").forEach(button => { button.disabled = !open || button.dataset.approval !== status.approval_id; });
+  $("#activity").textContent = activityLine();
+  const online = connected && status.ready;
+  $("#connection").textContent = online ? "Connected" : connected ? "Starting" : "Reconnecting";
+  $("#connection").classList.toggle("online", online);
+  $("#password-reminder").hidden = !status.password_is_default;
+  $("#model-status").textContent = $("#settings-status").textContent = serviceLine();
+  $("#version").textContent = COMMIT.test(status.commit || "") ? "version " + status.commit.slice(0, 7) : "";
+  $$("[data-provider]").forEach(button => {
+    const active = button.dataset.provider === service.provider;
+    button.classList.toggle("active", active);
+    if (active) button.setAttribute("aria-current", "true"); else button.removeAttribute("aria-current");
+  });
+  const waiting = service.provider in SUBSCRIPTIONS && !service.connected;
+  const linkReady = Boolean(status.local_client && waiting && service.sign_in_url);
+  $$("[data-signin-link]").forEach(link => {
+    link.hidden = !linkReady;
+    link.textContent = "Continue with " + (SUBSCRIPTIONS[service.provider] || "ChatGPT");
+    if (linkReady) link.href = service.sign_in_url; else link.removeAttribute("href");
+  });
+  $$("[data-subscription]").forEach(button => {
+    const name = SUBSCRIPTIONS[button.dataset.subscription];
+    const pending = waiting && button.dataset.subscription === service.provider;
+    button.hidden = pending && linkReady;
+    button.textContent = pending && !status.local_client ? "Open " + name + " sign-in on Veyra’s computer" : "Continue with " + name;
+    button.dataset.message = pending ? "Sign in with " + name + "." : "Use my " + name + " subscription.";
+    button.disabled = !open;
+  });
+  $$("[data-signin-help]").forEach(help => { help.hidden = !waiting; });
+}
+
+// Talking to the server -----------------------------------------------------------------
+
+function headers(json = false) {
+  return {...(json ? {"Content-Type": "application/json"} : {}), ...(authorization ? {Authorization: authorization} : {})};
+}
+
+async function load() {
+  try {
+    let more = true;
+    while (more) {
+      const response = await fetch("/api/events?after=" + cursor, {cache: "no-store", headers: headers()});
+      if (!response.ok) throw new Error("Veyra is unavailable");
+      const data = await response.json();
+      if (window.VeyraUpdates.check(data.status)) return;
+      if (status.session_id && status.session_id !== data.status.session_id) {
+        // Veyra restarted: show the new session from its start.
+        log.replaceChildren();
+        cursor = 0;
+        notice = "";
+        status = data.status;
+        continue;
+      }
+      if (data.events.length) {
+        const follow = following && !touching;
+        log.append(...data.events.map(entry));
+        if (follow) scrollToLatest();
+      }
+      cursor = data.cursor;
+      status = data.status;
+      more = data.has_more;
+    }
+    connected = true;
+    historyLoaded = true;
+  } catch (_) {
+    connected = false;  // Keep polling through restarts and network gaps.
+  }
+  refresh();
+}
+
+async function poll() {
+  if (!saving.password) {
+    polling = load();
+    await polling;
+  }
+  window.setTimeout(poll, 500);
+}
+
+async function send(text, approvalId = null) {
+  if (!available()) return;
+  saving.message = true;
+  notice = "";
+  refresh();
+  try {
+    const response = await fetch("/api/messages", {method: "POST", headers: headers(true),
+      body: JSON.stringify({text, approval_id: approvalId})});
+    const result = await response.json();
+    if (result.open_api_keys) {
+      clearDraft();
+      openApiKeys();
+    }
+    if (!response.ok) throw new Error(result.error || "Could not send your message.");
+    status.busy = true;
+    if (input.value.trim() === text) clearDraft();
+    settings.open = false;
+    scrollToLatest();
+  } catch (error) {
+    notice = error.message;
+  } finally {
+    saving.message = false;
+    refresh();
+    input.focus({preventScroll: true});
+  }
+}
+
+function clearDraft() {
+  input.value = "";
+  input.style.height = "";
+}
+
+// The composer --------------------------------------------------------------------------
+
+$("#composer").addEventListener("submit", event => {
+  event.preventDefault();
+  const text = input.value.trim();
+  const answersApproval = /^(?:\/approve|\/deny|approve(?: these commands)?|deny(?: these commands)?)[.!]?$/i.test(text);
+  send(text, answersApproval ? status.approval_id : null);
+});
+input.addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    if (!sendButton.disabled) $("#composer").requestSubmit();
+  }
+});
+input.addEventListener("input", () => {
+  input.style.height = "auto";
+  input.style.height = Math.min(input.scrollHeight, 180) + "px";
+  refresh();
+});
+$$("[data-message]").forEach(button => button.addEventListener("click", () => send(button.dataset.message)));
+
+// Settings drawer -----------------------------------------------------------------------
+
+function closeSettings() {
+  settings.open = false;
+  settings.querySelector("summary").focus();
+}
+settings.querySelector(".menu-close").addEventListener("click", closeSettings);
+settings.addEventListener("click", event => { if (event.target === settings) settings.open = false; });
+document.addEventListener("keydown", event => { if (event.key === "Escape" && settings.open) closeSettings(); });
+
+// API keys ------------------------------------------------------------------------------
+
+let canSaveKeys = false;
+$$("[data-api-keys]").forEach(button => button.addEventListener("click", () => openApiKeys()));
+
+async function openApiKeys(provider) {
+  settings.open = false;
+  $("#api-form").reset();
+  if (provider in {openai: 1, anthropic: 1}) $("#api-provider").value = provider;
+  showKeyForm(false);
+  $("#api-summary").textContent = "";
+  $("#api-status").textContent = "Loading settings…";
+  if (!apiDialog.open) apiDialog.showModal();
+  try {
+    const response = await fetch("/api/keys", {headers: headers(), cache: "no-store"});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not load API settings.");
+    $("#api-summary").textContent = result.keys.map(key => key.key_name + ": " + (key.saved ? "saved" : "not saved")).join("; ");
+    showKeyForm(result.can_save_keys);
+    $("#api-local-instructions").hidden = result.can_save_keys;
+    $("#api-status").textContent = "";
+    if (canSaveKeys) $("#api-key").focus();
+  } catch (error) {
+    $("#api-status").textContent = error.message;
+  }
+}
+
+function showKeyForm(allowed) {
+  canSaveKeys = allowed;
+  $("#api-key-fields").hidden = !allowed;
+  $("#api-key").disabled = !allowed;
+  $("#api-save").disabled = !allowed;
+}
+
+$("#api-cancel").addEventListener("click", () => apiDialog.close());
+apiDialog.addEventListener("cancel", event => { if (saving.key) event.preventDefault(); });
+apiDialog.addEventListener("close", () => { $("#api-form").reset(); $("#api-status").textContent = ""; });
+$("#api-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (saving.key || !canSaveKeys) return;
+  saving.key = true;
+  $("#api-status").textContent = "Saving…";
+  $("#api-save").disabled = $("#api-cancel").disabled = true;
+  refresh();
+  try {
+    const response = await fetch("/api/keys", {method: "POST", headers: headers(true),
+      body: JSON.stringify({provider: $("#api-provider").value, key: $("#api-key").value})});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not save the API key.");
+    apiDialog.close();
+  } catch (error) {
+    $("#api-status").textContent = error.message;
+  } finally {
+    $("#api-key").value = "";
+    saving.key = false;
+    $("#api-save").disabled = !canSaveKeys;
+    $("#api-cancel").disabled = false;
+    refresh();
+  }
+});
+
+// Network password ----------------------------------------------------------------------
+
+$$("[data-password-settings]").forEach(button => button.addEventListener("click", () => {
+  settings.open = false;
+  passwordDialog.showModal();
+}));
+$("#password-cancel").addEventListener("click", () => passwordDialog.close());
+passwordDialog.addEventListener("cancel", event => { if (saving.password) event.preventDefault(); });
+passwordDialog.addEventListener("close", () => { $("#password-form").reset(); $("#password-status").textContent = ""; });
+$("#password-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (saving.password) return;
+  const password = $("#new-password").value;
+  if (password !== $("#confirm-password").value) {
+    $("#password-status").textContent = "The new passwords do not match.";
+    return;
+  }
+  saving.password = true;
+  $("#password-status").textContent = "Saving…";
+  $("#password-save").disabled = $("#password-cancel").disabled = true;
+  refresh();
+  try {
+    await polling;  // Let the current poll finish with the credentials it started with.
+    const response = await fetch("/api/password", {method: "POST", headers: headers(true),
+      body: JSON.stringify({current_password: $("#current-password").value, new_password: password})});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not update the password.");
+    // Kept only in memory: browsers ask for the new password at the next sign-in.
+    authorization = "Basic " + btoa(String.fromCharCode(...new TextEncoder().encode("veyra:" + password)));
+    status.password_is_default = false;
+    notice = "Password updated. Use your new password the next time you sign in.";
+    passwordDialog.close();
+  } catch (error) {
+    $("#password-status").textContent = error.message;
+  } finally {
+    saving.password = false;
+    $("#password-save").disabled = $("#password-cancel").disabled = false;
+    refresh();
+  }
+});
+
+poll();

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Veyra recovery</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'%3E%3Crect width='96' height='96' rx='24' fill='%23142f2a'/%3E%3Cpath fill='%239aebd4' d='M12 18h20l21 45-10 21z'/%3E%3Cpath fill='%2336b995' d='M64 18h20L53 84H33z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/recovery.css">
+  <script src="/recovery.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <span class="brand">
+      <svg class="mark" viewBox="0 0 96 96" aria-hidden="true"><rect width="96" height="96" rx="24" fill="#142f2a"/><path fill="#9aebd4" d="M12 18h20l21 45-10 21z"/><path fill="#36b995" d="M64 18h20L53 84H33z"/></svg>
+      Veyra
+    </span>
+    <span class="page-name">Recovery</span>
+    <p id="agent-status" class="agent-status" role="status">Checking the agent</p>
+  </header>
+
+  <main>
+    <section class="panel" aria-labelledby="title">
+      <h1 id="title">Veyra is starting</h1>
+      <p id="description" class="voice">This page stays available while the agent starts or restarts.</p>
+      <p id="error" class="error" hidden></p>
+
+      <ol class="versions" aria-label="Agent versions, oldest first">
+        <li class="working"><span>Last working version</span> <code id="last-working">Not recorded yet</code></li>
+        <li id="current" class="current"><span>Current version</span> <code id="revision">Checking</code></li>
+        <li id="pending" class="pending" hidden><span id="change-summary"></span></li>
+      </ol>
+
+      <div class="actions">
+        <button id="restore" class="primary" type="button" disabled>Use last working version</button>
+        <button id="retry" type="button" disabled>Retry startup</button>
+        <button id="discard" class="destructive" type="button" hidden>Discard uncommitted changes</button>
+      </div>
+      <p id="feedback" class="feedback" role="status"></p>
+
+      <details class="log">
+        <summary>Recent output and errors</summary>
+        <pre id="diagnostics" tabindex="0" aria-label="Recent output and errors">No output yet.</pre>
+      </details>
+    </section>
+    <p class="footnote">Only this computer can open this page.</p>
+  </main>
+
+  <dialog id="confirmation" aria-labelledby="confirmation-title" aria-describedby="confirmation-description">
+    <form id="confirmation-form">
+      <h2 id="confirmation-title">Discard code changes?</h2>
+      <p id="confirmation-description" class="voice"></p>
+      <div class="slip">
+        <p class="slip-version"><span id="confirmation-version-label">Current version</span> <code id="confirmation-revision"></code></p>
+        <ul id="changes" aria-label="Affected agent files"></ul>
+        <p id="warning" class="warning"></p>
+      </div>
+      <p class="kept">Saved chats, passwords, API keys, sign-ins and workspace files are kept.</p>
+      <label id="consent-label" class="consent">
+        <input id="consent" type="checkbox">
+        <span>I understand that these code changes will be permanently lost.</span>
+      </label>
+      <p id="confirmation-error" class="confirmation-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="confirm" class="danger" type="submit" disabled>Discard changes and retry</button>
+        <button id="cancel" type="button" autofocus>Cancel</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

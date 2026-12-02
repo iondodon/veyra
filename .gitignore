@@ -1,32 +1,20 @@
-# Whitelist: ignore everything at the root...
+# Track only the project; everything else at the root stays local.
 /*
-
-# ...except these
 !/.gitignore
 !/README.md
+!/ARCHITECTURE.md
 !/LICENSE
 !/agent/
 !/supervisor/
 !/state/
 !/workspace/
 
-# state/: track only the directory structure
+# state/ and workspace/ belong to this computer: keep only the folders.
 /state/*
-!/state/conversations/
-/state/conversations/*
-!/state/conversations/.gitkeep
-!/state/evolution/
-/state/evolution/*
-!/state/evolution/.gitkeep
-!/state/memory/
-/state/memory/*
-!/state/memory/.gitkeep
-
-# workspace/: track only the placeholder
+!/state/.gitkeep
 /workspace/*
 !/workspace/.gitkeep
 
-# Never track these anywhere
 .venv/
 __pycache__/
 *.pyc

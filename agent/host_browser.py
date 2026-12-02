@@ -1,41 +1,56 @@
-"""Open subscription sign-in in the Veyra host's desktop session."""
+"""Open a sign-in link in a browser on the computer running Veyra.
+
+Sign-in callbacks return to that computer, so the browser has to open there, in the owner's
+desktop session, even when Veyra runs as a background service.
+"""
 
 import os
 from pathlib import Path
 import subprocess
 import sys
 
-DESKTOP_VARIABLES = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS",
-                     "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE")
-BROWSER_VARIABLES = (*DESKTOP_VARIABLES, "PATH", "HOME", "USER", "LOGNAME", "SHELL", "BROWSER",
-                     "LANG", "LC_ALL", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
-                     "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
-                     "SSL_CERT_FILE", "SSL_CERT_DIR")
+DESKTOP = ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS",
+           "XDG_RUNTIME_DIR", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE")
+# Only what a browser needs: never API keys, tokens or other secrets from Veyra's environment.
+PASSED = (*DESKTOP, "PATH", "HOME", "USER", "LOGNAME", "SHELL", "BROWSER", "LANG", "LC_ALL",
+          "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+          "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR")
 
 
 def open_sign_in(url):
-    env = {name: os.environ[name] for name in BROWSER_VARIABLES if name in os.environ}
-    if sys.platform.startswith("linux") and not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
-        # A background service may have started before the desktop session.
-        # Import only desktop connection details, never credentials or API keys.
-        try:
-            result = subprocess.run(["systemctl", "--user", "show-environment"],
-                capture_output=True, text=True, timeout=2)
-            if result.returncode == 0:
-                for line in result.stdout.splitlines():
-                    name, separator, value = line.partition("=")
-                    if separator and name in DESKTOP_VARIABLES and not env.get(name):
-                        env[name] = value
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        if not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
+    """Return True when a browser accepted the link."""
+    env = {name: os.environ[name] for name in PASSED if name in os.environ}
+    if sys.platform.startswith("linux") and not has_display(env):
+        env.update(desktop_session(env))
+        if not has_display(env):
             return False
     try:
-        result = subprocess.run([sys.executable, str(Path(__file__).resolve()), url], env=env,
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
-        return result.returncode == 0
+        opened = subprocess.run([sys.executable, str(Path(__file__).resolve()), url], env=env,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=10)
+        return opened.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
+
+
+def has_display(env):
+    return bool(env.get("DISPLAY") or env.get("WAYLAND_DISPLAY"))
+
+
+def desktop_session(env):
+    """A service may start before the desktop; borrow only its display variables from systemd."""
+    try:
+        shown = subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    if shown.returncode != 0:
+        return {}
+    found = {}
+    for line in shown.stdout.splitlines():
+        name, separator, value = line.partition("=")
+        if separator and name in DESKTOP and not env.get(name):
+            found[name] = value
+    return found
 
 
 if __name__ == "__main__":

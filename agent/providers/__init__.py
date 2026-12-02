@@ -1,0 +1,213 @@
+"""The four model services behind one interface.
+
+    context = Context(env=os.environ, vault=vault, claude_dir=state / "secrets/claude")
+    provider = create("claude", context)
+    reply = provider.ask(instructions, "Hello")            # Reply(text="…", commands=["ls"])
+    reply = provider.report(instructions, [CommandResult(...)])
+    provider.forget()
+
+There is no default service: a service is used only when it is named. Subscriptions never fall
+back to API billing, and API keys never imply a choice.
+"""
+
+from dataclasses import dataclass
+from pathlib import Path
+import re
+from typing import Mapping
+
+from vault import Vault, VaultError
+
+NAMES = ("chatgpt", "claude", "openai", "anthropic")
+LABELS = {"chatgpt": "ChatGPT subscription", "claude": "Claude subscription",
+          "openai": "OpenAI API", "anthropic": "Anthropic API"}
+SUBSCRIPTIONS = ("chatgpt", "claude")
+
+
+@dataclass(frozen=True)
+class Context:
+    env: Mapping[str, str]   # process environment: model overrides, PATH/HOME etc. for Claude Code
+    vault: Vault
+    claude_dir: Path         # Claude Code's own config directory (state/secrets/claude)
+
+
+class ProviderError(RuntimeError):
+    """A plain sentence safe to show in chat: never tokens, raw CLI output or response bodies.
+
+    ``sign_in_required`` means the subscription has to be signed in again.
+    """
+
+    def __init__(self, message, *, sign_in_required=False):
+        super().__init__(message)
+        self.sign_in_required = sign_in_required
+
+
+@dataclass
+class Reply:
+    text: str
+    commands: list[str]      # shell commands proposed for the owner's approval; [] if none
+
+
+@dataclass
+class CommandResult:
+    command: str
+    stdout: str
+    stderr: str
+    exit_code: int | None    # None when it timed out
+    timed_out_after: int | None = None  # seconds, when it timed out
+
+
+def parse_choice(text):
+    """The service a word names ("openai", " Claude "), or None."""
+    if not isinstance(text, str):
+        return None
+    choice = text.strip().lower()
+    return choice if choice in NAMES else None
+
+
+def create(name, context):
+    """Build the named service. Raises ProviderError when it can't be used yet."""
+    choice = parse_choice(name)
+    if choice is None:
+        raise ProviderError("Choose the ChatGPT subscription, the Claude subscription, the OpenAI API "
+                            "or the Anthropic API.")
+    if choice == "chatgpt":
+        from .chatgpt import ChatGPTAccount
+        from .responses import ChatGPTPlan
+        return ChatGPTPlan(ChatGPTAccount(context.vault), context.env.get("CHATGPT_MODEL") or None)
+    if choice == "claude":
+        from .claude_code import ClaudeCode, ClaudeSubscription
+        return ClaudeSubscription(ClaudeCode(context.claude_dir, context.env),
+                                  context.env.get("CLAUDE_SUBSCRIPTION_MODEL") or None)
+    if choice == "openai":
+        from .responses import OpenAIAPI
+        return OpenAIAPI(context.vault, context.env)
+    from .anthropic_api import AnthropicAPI
+    return AnthropicAPI(context.vault, context.env)
+
+
+def signed_in(name, context):
+    """Subscriptions: a usable sign-in. APIs: a saved or exported key."""
+    choice = parse_choice(name)
+    try:
+        if choice in SUBSCRIPTIONS:
+            return account(choice, context).signed_in()
+        return choice is not None and bool(context.vault.api_key(choice))
+    except (ProviderError, VaultError):
+        return False
+
+
+def account(name, context):
+    """The sign-in side of a subscription: ChatGPTAccount or ClaudeCode."""
+    choice = parse_choice(name)
+    if choice == "chatgpt":
+        from .chatgpt import ChatGPTAccount
+        return ChatGPTAccount(context.vault)
+    if choice == "claude":
+        from .claude_code import ClaudeCode
+        return ClaudeCode(context.claude_dir, context.env)
+    raise ProviderError("Only the ChatGPT and Claude subscriptions have an account to sign in to.")
+
+
+# Shared by the providers ----------------------------------------------------------------
+
+@dataclass
+class Call:
+    """One tool call from the model: its id and the commands it asks for."""
+    id: str
+    commands: list[str]
+
+
+@dataclass
+class Turn:
+    """A successful reply, as a provider's ``_send`` returns it."""
+    items: list              # history entries for the reply, replayed verbatim on later requests
+    text: str
+    calls: list[Call]
+    keep: bool = True        # False: the request is dropped from the history (the model declined it)
+
+
+class Conversation:
+    """One conversation's history, kept in memory and changed only by successful replies.
+
+    A reply that asks for commands waits outside the history until ``report`` sends their
+    results. Asking something else first abandons those commands, so the history never holds a
+    tool call without its result.
+
+    Subclasses provide ``_user_turns(text)``, ``_result_turns(calls, results)`` and
+    ``_send(instructions, history) -> Turn``.
+    """
+
+    name: str
+    model: str
+
+    def __init__(self):
+        self._history = []
+        self._waiting = None     # (reply items, calls) whose results haven't been reported
+
+    def ask(self, instructions, text):
+        self._waiting = None
+        return self._exchange(instructions, self._user_turns(text))
+
+    def report(self, instructions, results):
+        """Send the results of the previous reply's commands, in the order they were proposed."""
+        if self._waiting is None:
+            raise ProviderError("There are no proposed commands waiting for results.")
+        items, calls = self._waiting
+        if len(results) != sum(len(call.commands) for call in calls):
+            raise ProviderError("The command results don't match the commands the model proposed.")
+        grouped, start = [], 0
+        for call in calls:
+            grouped.append([result_json(result) for result in results[start:start + len(call.commands)]])
+            start += len(call.commands)
+        return self._exchange(instructions, items + self._result_turns(calls, grouped))
+
+    def forget(self):
+        self._history, self._waiting = [], None
+
+    def _exchange(self, instructions, turns):
+        turn = self._send(instructions, self._history + turns)
+        if not turn.keep:
+            self._waiting = None
+            return Reply(turn.text, [])
+        self._history = self._history + turns
+        if turn.calls:
+            self._waiting = (turn.items, turn.calls)
+        else:
+            self._history += turn.items
+            self._waiting = None
+        return Reply(turn.text, [command for call in turn.calls for command in call.commands])
+
+
+def result_json(result):
+    """One command's result as the model sees it."""
+    if result.exit_code is None:
+        outcome = {"type": "timeout", "seconds": result.timed_out_after}
+    else:
+        outcome = {"type": "exit", "exit_code": result.exit_code}
+    return {"command": result.command, "stdout": result.stdout, "stderr": result.stderr, "outcome": outcome}
+
+
+def valid_commands(commands):
+    """A non-empty list of non-blank command strings."""
+    return (isinstance(commands, list) and bool(commands)
+            and all(isinstance(command, str) and command.strip() for command in commands))
+
+
+def safe_code(value):
+    """An error code or request id that is safe to show, else "unknown"."""
+    return value if isinstance(value, str) and re.fullmatch(r"[\w.-]{1,100}", value) else "unknown"
+
+
+def api_error(service, code, status=None, request_id=None):
+    """An API-key service's error, without the response body."""
+    detail = ", ".join(part for part in (
+        f"HTTP {status}" if status else None,
+        safe_code(code) if code else None,
+        f"request {safe_code(request_id)}" if request_id else None,
+    ) if part)
+    detail = f" ({detail})" if detail else ""
+    if status == 401:
+        return ProviderError(f"{service} didn't accept the API key{detail}. Save a new key and try again.")
+    if status == 429:
+        return ProviderError(f"{service} rate limit or quota was reached{detail}. Try again later.")
+    return ProviderError(f"{service} request failed{detail}. Try again later.")

@@ -1,0 +1,119 @@
+/* Veyra recovery page. Tokens and rules come from agent/DESIGN.md. The supervisor
+   never serves agent files, so the bundled fonts are replaced by system stacks. */
+:root{
+  --evergreen:#142f2a; --evergreen-2:#1f433b; --night:#0e221e;
+  --fog:#e9efeb; --paper:#f8faf7;
+  --ink:#10241f; --moss:#53635b;
+  --line:#cbd6cf; --rail:#c3d0c8; --control:#788a80;
+  --jade:#36b995; --jade-ink:#1b7a60; --mint:#9aebd4;
+  --resin-edge:#a86d0c; --resin-ink:#5c3a00; --resin-wash:#faeed4; --resin-line:#e8cd93;
+  --rust:#a3402a; --rust-wash:#f6e4de; --rust-line:#e6b8ab;
+  --sans:"Noto Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --serif:"Noto Serif",Charter,"Bitstream Charter","Iowan Old Style",Georgia,serif;
+  --display:"Noto Sans Condensed","Roboto Condensed","Arial Narrow",var(--sans);
+  --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  color-scheme:light;
+  -webkit-text-size-adjust:100%;text-size-adjust:100%;
+}
+
+/* ---------- Base ---------- */
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:var(--fog);color:var(--ink);font:400 15px/1.55 var(--sans)}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--jade);outline-offset:2px}
+code{font-family:var(--mono);font-size:.9em}
+[hidden]{display:none !important}
+::selection{background:var(--mint);color:var(--ink)}
+
+/* ---------- Top bar: logo, page and the agent's state ---------- */
+.topbar{display:flex;align-items:center;gap:14px;min-height:56px;padding:0 24px;border-bottom:1px solid var(--line)}
+.brand{display:inline-flex;align-items:center;gap:10px;color:var(--evergreen);font:700 22px/1 var(--display);font-stretch:condensed}
+.mark{display:block;width:28px;height:28px;flex-shrink:0}
+.page-name{font-size:14px;color:var(--moss)}
+.agent-status{display:inline-flex;align-items:center;gap:8px;margin:0 0 0 auto;font-size:13px;color:var(--moss);white-space:nowrap}
+.agent-status::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--control)}
+.agent-status[data-state=running]::before{background:var(--jade)}
+.agent-status[data-state=failed]::before{background:var(--rust)}
+
+/* ---------- The panel ---------- */
+main{max-width:44rem;margin:0 auto;padding:40px 24px 48px}
+.panel{padding:36px 40px 30px;background:var(--paper);border:1px solid var(--line);border-radius:16px}
+h1{margin:0 0 12px;font:700 39px/1.05 var(--display);font-stretch:condensed;color:var(--evergreen);text-wrap:balance}
+.voice{margin:0;max-width:36em;font:400 17px/1.65 var(--serif);color:var(--moss)}
+.error{position:relative;margin:20px 0 0;padding:12px 16px 12px 40px;border-radius:10px;background:var(--rust-wash);font-size:15px;overflow-wrap:anywhere;white-space:pre-wrap}
+.error::before{content:"";position:absolute;left:16px;top:17px;width:12px;height:12px;border-radius:50%;background:var(--rust)}
+
+/* The versions on the log rail, oldest first: the way back is the line above. */
+.versions{position:relative;margin:28px 0 0;padding:0 0 0 34px;list-style:none}
+.versions::before{content:"";position:absolute;left:9px;top:18px;bottom:18px;width:2px;border-radius:2px;background:var(--rail)}
+.versions li{position:relative;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px;padding:7px 0;font-size:14px;color:var(--moss)}
+.versions li::before{content:"";position:absolute;left:-31px;top:11px;width:14px;height:14px;border-radius:50%;box-shadow:0 0 0 4px var(--paper)}
+.versions code{font-size:14px;color:var(--ink)}
+.versions code.missing{font-family:var(--sans);color:var(--moss)}
+.versions .working::before{border:3px solid var(--jade-ink);background:var(--paper)}
+.versions .current::before{background:var(--control)}
+.versions .current[data-state=running]::before{background:var(--jade)}
+.versions .current[data-state=failed]::before{background:var(--rust)}
+.versions .pending::before{top:17px;height:3px;border-radius:2px;background:var(--moss)}
+
+/* ---------- Buttons ---------- */
+button{min-height:44px;padding:9px 18px;border:1px solid var(--control);border-radius:10px;background:transparent;color:var(--evergreen);font:600 15px/1.3 var(--sans);text-align:center}
+button:hover:not(:disabled){background:var(--fog)}
+button:disabled{cursor:default;opacity:.45}
+button.primary{border-color:var(--evergreen);background:var(--evergreen);color:var(--paper)}
+button.primary:hover:not(:disabled){background:var(--evergreen-2)}
+button.destructive{border-color:var(--rust-line);color:var(--rust)}
+button.destructive:hover:not(:disabled){background:var(--rust-wash)}
+button.danger{border-color:var(--rust);background:var(--rust);color:#fff}
+button.danger:hover:not(:disabled){background:#8a3522}
+.actions,.dialog-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}
+.actions .destructive{margin-left:auto}
+.feedback{margin:14px 0 0;font-size:14px;color:var(--moss);overflow-wrap:anywhere}
+.feedback:empty{margin:0}
+.feedback.problem{color:var(--rust)}
+
+/* ---------- Recent output: the same night slab as command output in the chat ---------- */
+.log{margin-top:28px;padding-top:18px;border-top:1px solid var(--line)}
+.log summary{width:fit-content;color:var(--evergreen);font-size:14px;font-weight:600;cursor:pointer}
+.log pre{max-height:360px;margin:14px 0 0;padding:14px 16px;overflow:auto;overscroll-behavior:contain;border-radius:10px;background:var(--night);color:#cfe6dd;font:12.5px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.footnote{margin:16px 4px 0;font-size:13px;color:var(--moss)}
+
+/* ---------- Confirmation: rust to discard, a resin slip to restore ---------- */
+dialog{width:min(520px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;padding:28px;border:1px solid var(--line);border-radius:16px;background:var(--paper);color:var(--ink);box-shadow:0 18px 48px #0e221e33}
+dialog::backdrop{background:#0e221e66}
+dialog[open]{animation:rise .18s ease-out}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+dialog h2{margin:0 0 10px;font:700 31px/1.08 var(--display);font-stretch:condensed;color:var(--evergreen)}
+.slip{margin-top:20px;padding:14px 16px;border:1px solid;border-left-width:4px;border-radius:10px}
+dialog[data-action=discard] .slip{border-color:var(--rust-line);border-left-color:var(--rust);background:var(--rust-wash)}
+dialog[data-action=restore] .slip{border-color:var(--resin-line);border-left-color:var(--resin-edge);background:var(--resin-wash);color:var(--resin-ink)}
+.slip-version{margin:0;font-weight:600}
+#changes{max-height:220px;margin:10px 0 0;padding:0;overflow:auto;list-style:none}
+#changes li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 16px;padding:8px 0;border-top:1px solid var(--rust-line)}
+#changes code{overflow-wrap:anywhere;white-space:pre-wrap}
+#changes span{font-size:13px;color:var(--moss)}
+.warning{margin:10px 0 0;font-weight:600}
+dialog[data-action=discard] .warning{color:var(--rust)}
+.kept{margin:16px 0 0;font:400 15px/1.6 var(--serif);color:var(--moss)}
+.consent{display:flex;align-items:flex-start;gap:10px;min-height:44px;margin-top:14px;padding-top:4px;font-size:15px;cursor:pointer}
+.consent input{flex-shrink:0;width:18px;height:18px;margin:2px 0 0;accent-color:var(--rust)}
+.confirmation-error{margin:12px 0 0;color:var(--rust);overflow-wrap:anywhere}
+.confirmation-error:empty{margin:0}
+.dialog-actions{margin-top:22px}
+
+/* ---------- Phone ---------- */
+@media (max-width:540px){
+  .topbar{gap:10px;padding:0 16px}
+  .brand{font-size:21px}
+  main{padding:20px 16px 32px}
+  .panel{padding:26px 20px 22px}
+  h1{font-size:31px}
+  .actions,.dialog-actions{flex-direction:column;align-items:stretch}
+  .actions .destructive{margin-left:0}
+  dialog{padding:22px 18px}
+  dialog h2{font-size:25px}
+}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none !important;transition:none !important}
+}

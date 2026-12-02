@@ -1,0 +1,290 @@
+"""Run the agent from the checked-out commit and follow HEAD.
+
+The agent is a black box: `agent/START` with no arguments, in its own process
+group. A new HEAD is a new version. A version that keeps running for ten
+seconds becomes the last working version that recovery can restore.
+"""
+
+import fcntl
+import os
+from pathlib import Path
+import signal
+import subprocess
+import threading
+import time
+
+from recovery import RecoveryError
+from repository import GitError
+
+POLL_INTERVAL_SECONDS = 0.25
+RESTART_DELAY_SECONDS = 1.0
+STOP_TIMEOUT_SECONDS = 5.0
+WORKING_AFTER_SECONDS = 10.0
+DIAGNOSTICS_SHOWN = 40
+
+
+class SupervisorError(RuntimeError):
+    pass
+
+
+def acquire_lock(state_dir) -> int:
+    """Hold the repository's single-instance lock; return its descriptor.
+
+    Keep the descriptor open while the supervisor runs. The kernel releases
+    the lock when it is closed or the process exits.
+    """
+    state_dir = Path(state_dir)
+    path = state_dir / "lock"
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as exc:
+        raise SupervisorError(f"could not open {path}: {exc}") from None
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        holder = os.pread(descriptor, 32, 0).decode("utf-8", "replace").strip()
+        os.close(descriptor)
+        raise SupervisorError(
+            "another supervisor is already running for this repository"
+            + (f" (pid {holder})" if holder.isdigit() else "")
+            + "; stop it before starting a new one") from None
+    os.ftruncate(descriptor, 0)
+    os.pwrite(descriptor, f"{os.getpid()}\n".encode(), 0)
+    return descriptor
+
+
+def validate_candidate(repo, revision: str) -> Path:
+    """Check that the checked-out agent/ is exactly `revision`; return agent/."""
+    agent = repo.root / "agent"
+    if agent.is_symlink():
+        raise SupervisorError("agent/ must be a real directory, not a link")
+    if not agent.is_dir():
+        raise SupervisorError("agent/ does not exist")
+    start = agent / "START"
+    if not start.is_file():
+        raise SupervisorError("agent/START does not exist")
+    if not os.access(start, os.X_OK):
+        raise SupervisorError("agent/START is not executable")
+    if not repo.is_tracked("agent/START"):
+        raise SupervisorError("agent/START is not tracked by Git")
+    _require_clean(repo)
+    if repo.head() != revision:
+        raise SupervisorError("the checked-out commit changed during its startup check; checking the new one")
+    _require_clean(repo)
+    return agent
+
+
+def _require_clean(repo) -> None:
+    if repo.agent_changes():
+        raise SupervisorError("agent/ has uncommitted changes; commit or discard them first")
+
+
+class AgentProcess:
+    """One run of agent/START and everything in its process group."""
+
+    def __init__(self, agent_dir: Path, on_line):
+        self.popen = subprocess.Popen(
+            [str(agent_dir / "START")], cwd=agent_dir, start_new_session=True,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="backslashreplace")
+        self.pid = self.popen.pid
+        self._group_gone = False
+        threading.Thread(target=self._relay, args=(on_line,), daemon=True).start()
+
+    def _relay(self, on_line) -> None:
+        with self.popen.stdout as output:
+            for line in output:
+                if line.strip():
+                    on_line(line.rstrip())
+
+    def running(self) -> bool:
+        return self.popen.poll() is None
+
+    @property
+    def returncode(self):
+        return self.popen.poll()
+
+    def stop(self, note) -> None:
+        """SIGTERM the group, wait up to five seconds, then SIGKILL it."""
+        if not self._group_alive():
+            return
+        note(f"Stopping pid {self.pid}.")
+        self._signal(signal.SIGTERM)
+        deadline = time.monotonic() + STOP_TIMEOUT_SECONDS
+        while self._group_alive() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if self._group_alive():
+            note(f"Pid {self.pid} did not stop within {STOP_TIMEOUT_SECONDS:g} seconds; killing it.")
+            self._signal(signal.SIGKILL)
+            try:
+                self.popen.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+
+    def _group_alive(self) -> bool:
+        # Reap the leader first: a zombie still counts as a group member.
+        self.popen.poll()
+        if not self._group_gone:
+            try:
+                os.killpg(self.pid, 0)
+            except ProcessLookupError:
+                # Never signal this group id again: the kernel may reuse it.
+                self._group_gone = True
+            except PermissionError:
+                pass
+        return not self._group_gone
+
+    def _signal(self, signum) -> None:
+        if not self._group_gone:
+            try:
+                os.killpg(self.pid, signum)
+            except ProcessLookupError:
+                self._group_gone = True
+
+
+class Lifecycle:
+    """The supervisor's main loop. Only this thread starts or stops the agent."""
+
+    def __init__(self, repo, journal, recovery):
+        self.repo = repo
+        self.journal = journal
+        self.recovery = recovery
+        self.agent = None
+        self.active_revision = None
+        self.started_at = None
+        self.proven = False
+        self.restart_at = None
+        self.rejected = None
+        self.switching = False
+        self._unreadable = None
+
+    def run(self, shutdown) -> None:
+        while not shutdown.requested:
+            self.step()
+            time.sleep(POLL_INTERVAL_SECONDS)
+
+    def step(self) -> None:
+        job = self.recovery.take_request()
+        try:
+            if job is not None:
+                self._recover(job)
+            self._follow_head()
+        finally:
+            if job is not None:
+                self.recovery.finish()
+
+    def stop_agent(self) -> None:
+        """Stop the agent and forget any pending crash restart."""
+        if self.agent is not None:
+            self.agent.stop(self.journal.note)
+        self.agent = None
+        self.active_revision = None
+        self.restart_at = None
+
+    def status(self) -> dict:
+        """The recovery page's view, read from the server's threads."""
+        agent = self.agent
+        error = None
+        try:
+            revision, changes = self.repo.head(), self.repo.agent_changes()
+        except GitError as exc:
+            revision, changes, error = None, [], f"Veyra couldn't read its current version: {exc}"
+        return {"ready": agent is not None and agent.running(),
+                "busy": self.switching or self.recovery.busy,
+                "error": error or self.journal.error,
+                "revision": revision,
+                "active_revision": self.active_revision if agent is not None else None,
+                "last_working": self.recovery.last_working,
+                "changes": changes,
+                "diagnostics": self.journal.recent(DIAGNOSTICS_SHOWN)}
+
+    def _recover(self, job: dict) -> None:
+        self.stop_agent()
+        try:
+            self.recovery.execute(job)
+        except (RecoveryError, OSError) as exc:
+            self.journal.fail(f"Recovery couldn't finish: {exc}")
+            # Leave the agent stopped until the owner changes something.
+            try:
+                self.rejected = self._candidate(self.repo.head())
+            except GitError:
+                self.rejected = None
+        else:
+            self.rejected = None
+
+    def _follow_head(self) -> None:
+        try:
+            revision = self.repo.head()
+            if self.agent is not None and not self.agent.running():
+                self._handle_exit(revision)
+            if self.agent is None or revision != self.active_revision:
+                self._activate(revision)
+        except GitError as exc:
+            message = f"Veyra couldn't read its current version: {exc}"
+            if message != self._unreadable:
+                self.journal.fail(message)
+            self._unreadable = message
+            return
+        self._unreadable = None
+        if (not self.proven and self.agent is not None and self.agent.running()
+                and time.monotonic() - self.started_at >= WORKING_AFTER_SECONDS):
+            self.proven = True
+            try:
+                self.recovery.mark_working(self.active_revision)
+            except OSError as exc:
+                self.journal.fail(f"Couldn't record {self.active_revision[:12]} as the last working version: {exc}")
+
+    def _handle_exit(self, revision: str) -> None:
+        agent, self.agent = self.agent, None
+        agent.stop(self.journal.note)  # Clear anything left in its process group.
+        short = self.active_revision[:12]
+        if revision == self.active_revision and not self.repo.agent_changes():
+            self.journal.fail(f"The agent at {short} exited with code {agent.returncode}; "
+                              f"restarting in {RESTART_DELAY_SECONDS:g} second.")
+            self.restart_at = time.monotonic() + RESTART_DELAY_SECONDS
+        else:
+            self.journal.fail(f"The agent at {short} exited with code {agent.returncode}, but its committed "
+                              "files are no longer checked out; select a working version and retry.")
+            self.active_revision = None
+
+    def _candidate(self, revision: str) -> tuple:
+        changes = tuple((change["status"], change["path"]) for change in self.repo.agent_changes())
+        return revision, changes
+
+    def _activate(self, revision: str) -> None:
+        """Start `revision`, replacing the running agent if it validates."""
+        if self.restart_at is not None and time.monotonic() < self.restart_at:
+            return
+        candidate = self._candidate(revision)
+        if candidate == self.rejected:
+            return  # Retry only once the commit or the agent changes differ.
+        restarting = self.agent is None and revision == self.active_revision
+        self.switching = True
+        try:
+            try:
+                agent_dir = validate_candidate(self.repo, revision)
+            except SupervisorError as exc:
+                self.journal.fail(f"Veyra couldn't start its next version: {exc}.")
+                self.rejected = candidate
+                return
+            if self.agent is not None:
+                self.journal.note(f"Activating commit {revision[:12]}.")
+                self.stop_agent()
+            self.restart_at = None
+            self.journal.note(f"Starting the agent at {revision[:12]}.")
+            try:
+                self.agent = AgentProcess(agent_dir, self.journal.note)
+            except OSError as exc:
+                self.journal.fail(f"Veyra couldn't launch its agent: {exc}")
+                self.active_revision = None
+                self.rejected = candidate
+                return
+            self.active_revision = revision
+            self.started_at = time.monotonic()
+            self.proven = False
+            self.rejected = None
+            if not restarting:
+                self.journal.clear_error()
+        finally:
+            self.switching = False

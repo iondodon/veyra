@@ -1,0 +1,365 @@
+import sys
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from conversation import Conversation, INTRO, SETUP_HELP
+import providers
+from providers import CommandResult, ProviderError, Reply
+from store import Store
+from support import World, wait_for
+from vault import Vault
+
+
+class ConversationTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        self.world = World()
+        patch = self.world.patch()
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.events = []
+        self.opened = []
+        self.ran = []
+        self.store = Store(root / "veyra.db")
+        self.vault = Vault(root / "secrets", env={})
+        self.browser_works = True
+        self.conversation = Conversation(
+            post=lambda text, role="assistant", kind="message", **fields: self.events.append(
+                {"text": self.vault.redact(str(text)), "role": role, "kind": kind, **fields}),
+            settings=self.store, root=root, instructions="Be Veyra.",
+            context=providers.Context(env={}, vault=self.vault, claude_dir=root / "claude"),
+            open_browser=self.open_browser, run_command=self.run_command)
+        self.addCleanup(self.cancel_sign_ins)
+
+    def cancel_sign_ins(self):
+        for attempt in list(self.conversation.sign_ins.values()):
+            attempt.cancelled.set()
+
+    def open_browser(self, url):
+        self.opened.append(url)
+        return self.browser_works
+
+    def run_command(self, command, cwd):
+        self.ran.append(command)
+        return CommandResult(command, "output of " + command + " " + self.vault.api_key("openai") if
+                             self.vault.api_key("openai") else "output of " + command, "", 0, None)
+
+    def say(self, text, approval_id=None):
+        self.conversation.handle(text, approval_id)
+
+    def texts(self, kind=None):
+        return [event["text"] for event in self.events if kind in (None, event["kind"])]
+
+    def approve(self):
+        self.say("Approve these commands.", self.conversation.status["approval_id"])
+
+    def connect_api(self, name="openai"):
+        self.vault.save_api_key(name, "sk-test-" + name + "-12345678")
+        self.say(f"Use the {name} API.")
+
+
+class FirstStart(ConversationTest):
+    def test_first_start_offers_every_service_and_waits_for_a_choice(self):
+        self.conversation.start()
+        self.assertEqual(self.events[0]["kind"], "setup")
+        self.assertIn("ChatGPT subscription", self.events[0]["text"])
+        self.assertIn("Claude subscription", self.events[0]["text"])
+        self.assertIn("API key form", self.events[0]["text"])
+        self.assertEqual(self.conversation.status, {"provider": None, "model": None, "connected": False,
+                                                    "sign_in_url": None, "approval_id": None})
+        self.assertEqual(self.world.logins + [p.name for p in self.world.created], [])
+
+    def test_chat_before_choosing_points_to_setup_without_a_model(self):
+        self.vault.save_api_key("openai", "sk-test-openai-12345678")
+        self.conversation.start()
+        self.say("Hello")
+        self.assertEqual(self.events[-1], {"text": SETUP_HELP, "role": "assistant", "kind": "setup"})
+        self.assertEqual(self.world.created, [], "A saved key must not imply API billing.")
+
+    def test_sign_in_alone_offers_both_subscriptions(self):
+        self.say("Sign in.")
+        self.assertIn("Continue with ChatGPT or Continue with Claude", self.texts()[-1])
+        self.assertEqual(self.world.logins, [])
+
+
+class Approvals(ConversationTest):
+    def test_commands_wait_for_the_matching_approval_and_run_once(self):
+        self.connect_api()
+        self.world.replies[:] = [Reply("Let me look.", ["ls", "pwd"]), Reply("All done.", [])]
+        self.say("What's here?")
+        approval = self.events[-1]
+        self.assertEqual(approval["kind"], "approval")
+        self.assertEqual(approval["commands"], ["ls", "pwd"])
+        self.assertIn("$ ls\n$ pwd", approval["text"])
+        self.assertEqual(self.ran, [])
+        self.say("Approve these commands.", "stale-id")
+        self.assertEqual(self.ran, [])
+        self.assertIn("no longer active", self.texts()[-1])
+        self.approve()
+        self.assertEqual(self.ran, ["ls", "pwd"])
+        self.assertEqual([e["kind"] for e in self.events[-5:]], ["command", "output", "command", "output", "message"])
+        self.assertEqual(self.events[-5]["text"], "$ ls")
+        self.assertTrue(self.events[-4]["text"].endswith("Exit code 0."))
+        self.assertEqual([r.command for r in self.world.provider.reported[0]], ["ls", "pwd"])
+        self.say("Approve these commands.", approval["approval_id"])
+        self.assertEqual(self.ran, ["ls", "pwd"], "An approval must never run twice.")
+
+    def test_denial_runs_nothing_and_forgets_the_context(self):
+        self.connect_api()
+        self.world.replies[:] = [Reply("", ["rm -rf build"])]
+        self.say("Clean up")
+        self.say("Deny these commands.", self.conversation.status["approval_id"])
+        self.assertEqual(self.ran, [])
+        self.assertEqual(self.texts()[-1], "Command request denied. No commands were run.")
+        self.assertEqual(self.world.provider.forgotten, 1)
+        self.assertIsNone(self.conversation.status["approval_id"])
+
+    def test_new_messages_wait_while_commands_are_pending(self):
+        self.connect_api()
+        self.world.replies[:] = [Reply("", ["ls"])]
+        self.say("List files")
+        self.say("Something else")
+        self.assertIn("Approve or deny the pending commands first", self.texts()[-1])
+        self.assertEqual(self.world.provider.asked, ["List files"])
+
+    def test_switching_service_cancels_the_pending_request(self):
+        self.connect_api("openai")
+        self.world.replies[:] = [Reply("", ["ls"])]
+        self.say("List files")
+        old = self.conversation.status["approval_id"]
+        self.connect_api("anthropic")
+        self.assertIsNone(self.conversation.status["approval_id"])
+        self.say("Approve these commands.", old)
+        self.assertEqual(self.ran, [])
+
+    def test_keys_in_command_output_are_hidden_from_chat_and_model(self):
+        self.connect_api()
+        self.world.replies[:] = [Reply("", ["env"])]
+        self.say("Show env")
+        self.approve()
+        key = self.vault.api_key("openai")
+        self.assertNotIn(key, self.world.provider.reported[0][0].stdout)
+        self.assertFalse(any(key in event["text"] for event in self.events))
+
+    def test_an_empty_reply_is_reported(self):
+        self.connect_api()
+        self.world.replies[:] = [Reply("", [])]
+        self.say("Hi")
+        self.assertEqual(self.texts()[-1], "(No text response.)")
+
+
+class ChoosingServices(ConversationTest):
+    def test_api_choice_needs_a_saved_key_and_never_switches_billing(self):
+        self.say("Use the OpenAI API.")
+        self.assertEqual(self.events[-1]["kind"], "key_request")
+        self.assertEqual(self.events[-1]["provider"], "openai")
+        self.assertIsNone(self.conversation.status["provider"])
+        self.connect_api()
+        self.assertEqual(self.conversation.status["provider"], "openai")
+        self.assertEqual(self.texts()[-1], "I'm using the OpenAI API. Model in use: gpt-5.6.")
+
+    def test_choice_is_remembered_for_the_next_start(self):
+        self.connect_api("anthropic")
+        self.assertEqual(self.store.setting("provider"), "anthropic")
+        self.events.clear()
+        self.conversation.start()
+        self.assertEqual(self.conversation.status["provider"], "anthropic")
+        self.assertTrue(self.conversation.status["connected"])
+
+    def test_a_failed_switch_keeps_the_current_service(self):
+        self.connect_api("openai")
+        self.vault.save_api_key("anthropic", "sk-test-anthropic-1")
+        self.world.create_error = ProviderError("The Anthropic API is unavailable.")
+        self.say("Use the Anthropic API.")
+        self.assertEqual(self.store.setting("provider"), "openai")
+        self.assertEqual(self.conversation.status["provider"], "openai")
+        self.assertEqual(self.events[-1]["kind"], "error")
+
+    def test_a_new_key_is_used_from_the_next_request(self):
+        self.connect_api()
+        first = self.world.provider
+        self.vault.save_api_key("openai", "sk-test-rotated-12345678")
+        self.say("Hello")
+        self.assertIsNot(self.world.provider, first)
+        self.assertEqual(self.world.provider.asked, ["Hello"])
+
+    def test_status_and_slash_commands(self):
+        self.say("What model are you using?")
+        self.assertEqual(self.texts()[-1], SETUP_HELP)
+        self.say("/start")
+        self.assertEqual(self.texts()[-1], INTRO)
+        self.say("/provider nonsense")
+        self.assertIn("You can use your ChatGPT subscription", self.texts()[-1])
+        self.say("/models")
+        self.assertEqual(self.texts()[-1], "Available ChatGPT models:\ngpt-plan-1\ngpt-plan-2")
+
+    def test_pasted_keys_open_the_private_form_instead_of_the_model(self):
+        self.connect_api()
+        self.say("my key is sk-abcdefghijklmnop")
+        self.assertEqual(self.events[-1]["kind"], "key_request")
+        self.assertEqual(self.world.provider.asked, [])
+
+
+class SubscriptionSignIn(ConversationTest):
+    def test_choosing_a_subscription_signs_in_on_the_host_and_connects(self):
+        self.say("Use my Claude subscription.")
+        wait_for(lambda: self.opened)
+        self.assertEqual(self.opened, ["https://sign-in.example/claude"])
+        self.assertEqual(self.store.setting("provider"), "claude")
+        self.assertEqual(self.conversation.status["sign_in_url"], "https://sign-in.example/claude")
+        self.assertFalse(self.conversation.status["connected"])
+        self.world.finish["claude"].set()
+        wait_for(lambda: self.conversation.status["connected"])
+        self.assertEqual(self.texts()[-1], "I'm using your Claude subscription. Model in use: sonnet.")
+        self.assertIsNone(self.conversation.status["sign_in_url"])
+
+    def test_startup_prepares_sign_in_but_waits_for_a_click_to_open_the_browser(self):
+        self.store.set_setting("provider", "chatgpt")
+        self.conversation.start()
+        wait_for(lambda: self.conversation.status["sign_in_url"])
+        self.assertEqual(self.opened, [])
+        self.say("Sign in with ChatGPT.")
+        self.assertEqual(self.opened, ["https://sign-in.example/chatgpt"])
+        self.assertEqual(self.world.logins, ["chatgpt"], "The prepared sign-in is reused.")
+
+    def test_a_click_before_the_link_is_ready_opens_it_when_it_arrives(self):
+        self.store.set_setting("provider", "chatgpt")
+        self.release = threading.Event()
+        original = self.world.account
+
+        class SlowAccount:
+            def __init__(account, inner):
+                account.inner = inner
+
+            def login(account, on_url, cancelled, timeout=300):
+                account.inner.world.logins.append("chatgpt")
+                self.release.wait(5)
+                on_url("https://sign-in.example/chatgpt")
+                while not cancelled.wait(0.01):
+                    pass
+
+        self.world.account = lambda name, context: SlowAccount(original(name, context))
+        patch = self.world.patch()
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.conversation.start()
+        wait_for(lambda: self.world.logins)
+        self.say("Sign in with ChatGPT.")
+        self.assertIn("being prepared", self.texts()[-1])
+        self.release.set()
+        wait_for(lambda: self.opened)
+        self.assertEqual(self.opened, ["https://sign-in.example/chatgpt"])
+
+    def test_a_host_without_a_browser_is_reported(self):
+        self.browser_works = False
+        self.say("Use my ChatGPT subscription.")
+        wait_for(lambda: any(e["kind"] == "error" for e in self.events))
+        self.assertIn("couldn't open a browser", self.texts("error")[-1])
+
+    def test_finishing_sign_in_does_not_override_a_later_api_choice(self):
+        self.say("Use my ChatGPT subscription.")
+        wait_for(lambda: self.opened)
+        self.connect_api()
+        self.world.finish["chatgpt"].set()
+        wait_for(lambda: "Your ChatGPT subscription is connected" in self.texts()[-1])
+        self.assertEqual(self.conversation.status["provider"], "openai")
+
+    def test_failed_sign_in_is_reported_and_keeps_the_choice_waiting(self):
+        self.world.login_error = "Claude sign-in timed out."
+        self.say("Use my Claude subscription.")
+        self.world.finish["claude"].set()
+        wait_for(lambda: self.texts("error"))
+        self.assertEqual(self.texts("error"), ["Claude sign-in timed out."])
+        self.assertEqual(self.conversation.status["provider"], "claude")
+        self.assertFalse(self.conversation.status["connected"])
+
+    def test_logout_cancels_sign_in_and_ignores_its_late_completion(self):
+        self.say("Use my ChatGPT subscription.")
+        wait_for(lambda: self.opened)
+        self.say("Log out.")
+        self.assertIsNone(self.conversation.status["provider"])
+        self.assertIsNone(self.store.setting("provider"))
+        self.world.finish["chatgpt"].set()
+        self.assertEqual(self.events[-1]["kind"], "setup")
+        self.assertFalse(self.conversation.status["connected"])
+        self.assertNotIn("connected", self.texts()[-1].lower().replace("disconnected", ""))
+
+    def test_remembered_subscription_reconnects_with_its_saved_sign_in(self):
+        self.world.signed["claude"] = True
+        self.store.set_setting("provider", "claude")
+        self.conversation.start()
+        self.assertTrue(self.conversation.status["connected"])
+        self.assertEqual(self.world.logins, [])
+
+
+class LoggingOut(ConversationTest):
+    def test_logout_clears_choice_context_and_approval_without_a_model(self):
+        self.world.signed["chatgpt"] = True
+        self.say("Use my ChatGPT subscription.")
+        self.world.replies[:] = [Reply("", ["ls"])]
+        self.say("List")
+        provider = self.world.provider
+        self.say("Sign out")
+        self.assertEqual(self.world.logouts, ["chatgpt"])
+        self.assertEqual(self.conversation.status, {"provider": None, "model": None, "connected": False,
+                                                    "sign_in_url": None, "approval_id": None})
+        self.assertEqual(self.events[-1]["kind"], "setup")
+        self.assertTrue(self.events[-1]["text"].startswith("Signed out of ChatGPT."))
+        self.assertEqual(provider.asked, ["List"])
+        self.assertEqual(self.ran, [])
+
+    def test_disconnecting_an_api_keeps_its_saved_key(self):
+        self.connect_api()
+        self.say("Disconnect")
+        self.assertTrue(self.texts()[-1].startswith("Veyra is disconnected."))
+        self.assertTrue(self.vault.api_key("openai"))
+        self.assertEqual(self.world.logins, [])
+
+    def test_signing_out_of_an_unused_subscription_keeps_the_api(self):
+        self.connect_api()
+        self.say("Log out of Claude.")
+        self.assertEqual(self.world.logouts, ["claude"])
+        self.assertEqual(self.conversation.status["provider"], "openai")
+        self.assertIn("I'm using the OpenAI API", self.texts()[-1])
+
+    def test_an_expired_subscription_returns_to_setup(self):
+        self.world.signed["claude"] = True
+        self.say("Use my Claude subscription.")
+        self.world.signed["claude"] = False
+        self.world.replies[:] = [ProviderError("Claude needs signing in.", sign_in_required=True)]
+        self.say("Hello")
+        self.assertEqual(self.events[-1]["kind"], "setup")
+        self.assertTrue(self.events[-1]["text"].startswith("Claude is disconnected."))
+        self.assertIsNone(self.conversation.status["provider"])
+
+    def test_a_temporary_error_keeps_the_connection(self):
+        self.world.signed["claude"] = True
+        self.say("Use my Claude subscription.")
+        self.world.replies[:] = [ProviderError("Claude took too long to respond. Try again.")]
+        self.say("Hello")
+        self.assertEqual(self.events[-1]["kind"], "error")
+        self.assertTrue(self.conversation.status["connected"])
+
+
+class ModelResolution(ConversationTest):
+    def test_a_resolved_model_name_is_shown(self):
+        self.world.signed["claude"] = True
+        self.say("Use my Claude subscription.")
+
+        def resolve(instructions, text):
+            self.world.provider.model = "claude-sonnet-5-5"
+            return Reply("Hi!", [])
+        self.world.provider.ask = resolve
+        self.say("Hello")
+        self.assertEqual(self.conversation.status["model"], "claude-sonnet-5-5")
+        self.assertEqual(self.texts()[-2:], ["I'm using your Claude subscription. Model in use: claude-sonnet-5-5.", "Hi!"])
+
+
+if __name__ == "__main__":
+    unittest.main()

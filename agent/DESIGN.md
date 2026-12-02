@@ -35,7 +35,7 @@ The interface is that person's **working log with Veyra**. Follow these rules wh
 | Rust | `#A3402A` / wash `#F6E4DE` | Errors and destructive actions |
 | Moss | `#53635B` | Secondary text |
 
-Type (bundled in `agent/fonts`, SIL Open Font License):
+Type (bundled in `agent/web/fonts`, SIL Open Font License):
 
 - **Noto Sans Condensed Bold**: display only: the welcome line, version bands, dialog and panel titles.
 - **Noto Serif**: Veyra's voice and longer explanations, 17px on 1.65 line height, at most about 70 characters per line.

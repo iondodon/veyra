@@ -1,174 +1,131 @@
-import importlib.machinery
-import importlib.util
+"""The supervisor as the owner runs it: an entry script, an opaque agent, real signals."""
+
+import http.client
+import json
 import os
+from pathlib import Path
+import signal
 import subprocess
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
-from pathlib import Path
+
+from support import commit_all, free_port, git, make_repository, process_exists, wait_until, write
+
+from lifecycle import acquire_lock
+
+OPAQUE_START = ('#!/bin/sh\n[ "$#" = 0 ] || exit 99\necho "$$" > "$VEYRA_TEST_PID_FILE"\n'
+                'echo opaque-process\nexec sleep 120\n')
 
 
-SUPERVISOR_PATH = Path(__file__).resolve().parents[1] / "supervisor"
-loader = importlib.machinery.SourceFileLoader("veyra_supervisor", str(SUPERVISOR_PATH))
-spec = importlib.util.spec_from_loader(loader.name, loader)
-supervisor = importlib.util.module_from_spec(spec)
-loader.exec_module(supervisor)
+class SupervisorProcessTests(unittest.TestCase):
+    def setUp(self):
+        self.root = make_repository(self, OPAQUE_START, with_supervisor=True)
+        self.port = free_port()
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.pid_file = Path(scratch.name) / "agent.pid"
 
+    def launch(self, port=None):
+        process = subprocess.Popen(
+            [sys.executable, str(self.root / "supervisor/supervisor")],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            env={**os.environ, "VEYRA_RECOVERY_PORT": str(port or self.port),
+                 "VEYRA_TEST_PID_FILE": str(self.pid_file)})
+        self.addCleanup(self.terminate, process)
+        return process
 
-class GitAgentTests(unittest.TestCase):
-    def make_repository(
-        self,
-        self_test_exit_code: int = 0,
-        branch: str = "main",
-    ) -> Path:
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        root = Path(directory.name)
-        agent = root / "agent"
-        agent.mkdir()
-        start = agent / "START"
-        start.write_text(
-            f"#!/bin/sh\nif [ \"${{1:-}}\" = --self-test ]; then "
-            f"exit {self_test_exit_code}; fi\nexit 0\n"
-        )
-        start.chmod(0o755)
+    @staticmethod
+    def terminate(process):
+        if process.poll() is None:
+            process.kill()
+        process.communicate()
 
-        subprocess.run(
-            ["git", "init", "-q", "-b", branch, str(root)],
-            check=True,
-        )
-        subprocess.run(
-            ["git", "-C", str(root), "config", "user.name", "Veyra Test"],
-            check=True,
-        )
-        subprocess.run(
-            ["git", "-C", str(root), "config", "user.email", "test@veyra.local"],
-            check=True,
-        )
-        subprocess.run(["git", "-C", str(root), "add", "agent"], check=True)
-        subprocess.run(
-            ["git", "-C", str(root), "commit", "-q", "-m", "agent"],
-            check=True,
-        )
-        return root
+    def api(self, path="/api/recovery", payload=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            connection.request("POST" if payload else "GET", path,
+                               body=json.dumps(payload) if payload else None,
+                               headers={"Origin": f"http://127.0.0.1:{self.port}",
+                                        "Content-Type": "application/json"})
+            response = connection.getresponse()
+            return json.loads(response.read())
+        finally:
+            connection.close()
 
-    def test_current_revision_is_git_head(self):
-        root = self.make_repository()
-        expected = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "HEAD"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
+    def wait_for(self, predicate, timeout=20):
+        def check():
+            try:
+                state = self.api()
+            except OSError:
+                return None
+            return state if predicate(state) else None
+        state = wait_until(check, timeout)
+        if state is None:
+            self.fail(f"the supervisor never reached the expected state; last status: {self.safe_status()}")
+        return state
 
-        self.assertEqual(supervisor.current_revision(root), expected)
+    def safe_status(self):
+        try:
+            return self.api()
+        except OSError as exc:
+            return exc
 
-    def test_main_branch_agent_can_be_prepared(self):
-        root = self.make_repository(branch="main")
-        revision = supervisor.current_revision(root)
+    def agent_pid(self):
+        return int(self.pid_file.read_text())
 
-        self.assertEqual(
-            supervisor.prepare_checked_out_agent(root, revision),
-            root / "agent",
-        )
+    def test_black_box_lifecycle_and_recovery(self):
+        supervisor = self.launch()
+        first = git(self.root, "rev-parse", "HEAD")
 
-    def test_committed_agent_is_accepted(self):
-        root = self.make_repository()
+        state = self.wait_for(lambda s: s["ready"] and s["last_working"] == first)
+        self.assertIn("opaque-process", state["diagnostics"])
+        log = self.root / "state/supervisor/supervisor.log"
+        self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+        self.assertIn("opaque-process", log.read_text())
+        self.assertEqual((self.root / "state/supervisor/lock").read_text().strip(), str(supervisor.pid))
 
-        supervisor.require_committed_agent(root)
-        self.assertEqual(supervisor.validate_agent(root), root / "agent")
+        second = self.launch(free_port())
+        _out, err = second.communicate(timeout=10)
+        self.assertEqual(second.returncode, 1)
+        self.assertIn(f"pid {supervisor.pid}", err.decode())
 
-    def test_dirty_agent_is_rejected(self):
-        root = self.make_repository()
-        (root / "agent" / "bootstrap.py").write_text("print('draft')\n")
+        write(self.root, "agent/START", "#!/bin/sh\necho broken >&2\nexit 7\n")
+        broken = commit_all(self.root, "broken")
+        self.wait_for(lambda s: "exited with code 7" in (s["error"] or "") and "broken" in s["diagnostics"])
 
-        with self.assertRaisesRegex(supervisor.SupervisorError, "uncommitted"):
-            supervisor.require_committed_agent(root)
+        preview = self.api("/api/recovery/preview", {"action": "restore"})
+        self.assertEqual(preview["target"], first)
+        self.assertEqual(self.api("/api/recovery/action",
+                                  {"action": "restore", "token": preview["token"], "confirmed": True}), {"ok": True})
+        state = self.wait_for(lambda s: s["ready"] and s["revision"] not in (first, broken))
+        self.assertEqual(git(self.root, "rev-parse", "HEAD^"), broken)
+        self.assertEqual((self.root / "agent/START").read_text(), OPAQUE_START)
+        self.assertIsNone(state["error"])
 
-    def test_untracked_start_is_rejected(self):
-        root = self.make_repository()
-        subprocess.run(
-            ["git", "-C", str(root), "rm", "-q", "--cached", "agent/START"],
-            check=True,
-        )
+        write(self.root, "agent/START", "uncommitted draft\n")
+        self.api("/api/recovery/action", {"action": "retry"})
+        self.wait_for(lambda s: not s["ready"] and not s["busy"] and "uncommitted" in (s["error"] or ""))
 
-        with self.assertRaisesRegex(supervisor.SupervisorError, "not tracked"):
-            supervisor.require_committed_agent(root)
+        supervisor.send_signal(signal.SIGTERM)
+        out, err = supervisor.communicate(timeout=10)
+        self.assertEqual(supervisor.returncode, 0)
+        self.assertEqual(err, b"")
+        self.assertIn(f"Open local recovery at http://127.0.0.1:{self.port}".encode(), out)
 
-    def test_agent_is_black_box_no_self_test_invocation(self):
-        root = self.make_repository(self_test_exit_code=7)
-        revision = supervisor.current_revision(root)
-        self.assertEqual(supervisor.prepare_checked_out_agent(root, revision), root / "agent")
-        process = supervisor.start_agent(root / "agent", revision)
-        self.assertEqual(process.wait(timeout=3), 0)
-        process.stdout.close()
+    def test_sigint_stops_the_agent_and_releases_the_lock(self):
+        supervisor = self.launch()
+        self.wait_for(lambda s: s["ready"])
+        self.assertTrue(wait_until(lambda: self.pid_file.exists() and self.pid_file.read_text().strip()))
+        agent = self.agent_pid()
+        self.assertTrue(process_exists(agent))
 
-    def test_agent_directory_cannot_be_a_symlink(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        root = Path(directory.name)
-        target = root / "elsewhere"
-        target.mkdir()
-        (target / "START").write_text("#!/bin/sh\n")
-        os.chmod(target / "START", 0o755)
-        (root / "agent").symlink_to(target, target_is_directory=True)
-
-        with self.assertRaisesRegex(supervisor.SupervisorError, "real directory"):
-            supervisor.validate_agent(root)
-
-
-class SingleInstanceLockTests(unittest.TestCase):
-    """One supervisor per repository.
-
-    Refusing a second supervisor protects the agent's state and local chat.
-    """
-
-    def make_root(self) -> Path:
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        return Path(directory.name)
-
-    def test_lock_records_the_holding_process_under_state(self):
-        root = self.make_root()
-        descriptor = supervisor.acquire_single_instance_lock(root)
-        self.addCleanup(os.close, descriptor)
-
-        lock = root / "state" / supervisor.LOCK_FILE_NAME
-        self.assertTrue(lock.is_file())
-        self.assertEqual(lock.read_text().strip(), str(os.getpid()))
-
-    def test_second_supervisor_is_refused(self):
-        root = self.make_root()
-        descriptor = supervisor.acquire_single_instance_lock(root)
-        self.addCleanup(os.close, descriptor)
-
-        with self.assertRaisesRegex(
-            supervisor.SupervisorError, "another supervisor is already running"
-        ):
-            supervisor.acquire_single_instance_lock(root)
-
-    def test_refusal_names_the_supervisor_to_stop(self):
-        root = self.make_root()
-        descriptor = supervisor.acquire_single_instance_lock(root)
-        self.addCleanup(os.close, descriptor)
-
-        with self.assertRaisesRegex(
-            supervisor.SupervisorError, f"pid {os.getpid()}"
-        ):
-            supervisor.acquire_single_instance_lock(root)
-
-    def test_lock_is_released_when_the_supervisor_stops(self):
-        root = self.make_root()
-        os.close(supervisor.acquire_single_instance_lock(root))
-
-        descriptor = supervisor.acquire_single_instance_lock(root)
-        self.addCleanup(os.close, descriptor)
-
-    def test_separate_repositories_run_side_by_side(self):
-        first = supervisor.acquire_single_instance_lock(self.make_root())
-        self.addCleanup(os.close, first)
-        second = supervisor.acquire_single_instance_lock(self.make_root())
-        self.addCleanup(os.close, second)
+        supervisor.send_signal(signal.SIGINT)
+        _out, err = supervisor.communicate(timeout=10)
+        self.assertEqual(supervisor.returncode, 0)
+        self.assertEqual(err, b"")
+        self.assertTrue(wait_until(lambda: not process_exists(agent)))
+        os.close(acquire_lock(self.root / "state/supervisor"))
 
 
 if __name__ == "__main__":

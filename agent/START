@@ -1,43 +1,23 @@
 #!/bin/sh
+# Start this version of Veyra: prepare its Python environment, then run the app.
 set -eu
 
-AGENT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-ROOT_DIR="$(CDPATH= cd -- "$AGENT_DIR/.." && pwd)"
-
-VENV="$ROOT_DIR/.venv"
+AGENT="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+VENV="$AGENT/../.venv"
 PYTHON="$VENV/bin/python"
 
-
-# ------------------------------------------------------------
-# Bootstrap the agent's Python environment
-# ------------------------------------------------------------
-
 if [ ! -x "$PYTHON" ]; then
-    echo "[agent] Preparing runtime..."
-
-    if ! command -v python3 >/dev/null 2>&1; then
-        echo "[agent] Python 3 is required." >&2
-        exit 2
-    fi
-
-    if ! python3 -m venv "$VENV"; then
-        echo "[agent] Could not create the Python environment." >&2
-        exit 2
-    fi
+    command -v python3 >/dev/null 2>&1 || { echo "[agent] Python 3 is required." >&2; exit 2; }
+    echo "[agent] Preparing the Python environment..."
+    python3 -m venv "$VENV" || { echo "[agent] Could not create the Python environment." >&2; exit 2; }
 fi
 
-# Update an existing environment when a successor changes dependencies.
-REQUIREMENTS_HASH="$("$PYTHON" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$AGENT_DIR/requirements.txt")"
-INSTALLED_HASH="$(cat "$VENV/.requirements-hash" 2>/dev/null || true)"
-if [ "$REQUIREMENTS_HASH" != "$INSTALLED_HASH" ]; then
-    "$PYTHON" -m pip install --disable-pip-version-check --quiet -r "$AGENT_DIR/requirements.txt"
-    printf '%s\n' "$REQUIREMENTS_HASH" > "$VENV/.requirements-hash"
-    echo "[agent] Runtime ready."
+# Install requirements again only when this version changed them.
+WANTED="$("$PYTHON" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$AGENT/requirements.txt")"
+if [ "$WANTED" != "$(cat "$VENV/.requirements-hash" 2>/dev/null || true)" ]; then
+    "$PYTHON" -m pip install --disable-pip-version-check --quiet -r "$AGENT/requirements.txt"
+    printf '%s\n' "$WANTED" > "$VENV/.requirements-hash"
+    echo "[agent] Python environment ready."
 fi
 
-
-# ------------------------------------------------------------
-# Start the agent from the checked-out commit
-# ------------------------------------------------------------
-
-exec "$PYTHON" "$AGENT_DIR/bootstrap.py" "$@"
+exec "$PYTHON" "$AGENT/app.py" "$@"
