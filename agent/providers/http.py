@@ -3,15 +3,22 @@
 Every request the providers make goes through ``send``; tests replace it to answer without a
 network. Redirects are never followed, error statuses come back as responses, and bodies are
 parsed defensively so a bad reply never raises anything but ``Unreachable`` or ``Unreadable``.
+
+Each connection's socket is registered with the request being handled (``cancellation``), so
+when the owner stops the request, a wait for the reply or a stream ends at once and raises
+``Cancelled`` instead.
 """
 
+import http.client
 from http.client import HTTPException
 import json
 import random
-from time import sleep
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from cancellation import Cancelled, current, shut_down
 
 MAX_BODY = 32 * 1024 * 1024
 MAX_RETRY_AFTER = 60
@@ -25,12 +32,47 @@ class Unreadable(Exception):
     """A server-sent event whose data isn't a JSON object."""
 
 
+def sleep(seconds):
+    """Wait before a retry. A stopped request stops waiting: this raises ``Cancelled``."""
+    current().wait(seconds)
+
+
+def _broken():
+    """What a failed connection means: the owner stopped the request, or the network failed."""
+    return Cancelled() if current().cancelled else Unreachable()
+
+
+class _StoppableHTTP(http.client.HTTPConnection):
+    def connect(self):
+        super().connect()
+        current().watch(shut_down(self.sock))
+
+
+class _StoppableHTTPS(http.client.HTTPSConnection):
+    def connect(self):
+        super().connect()
+        current().watch(shut_down(self.sock))
+
+
+class _HTTP(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_StoppableHTTP, req)
+
+
+class _HTTPS(urllib.request.HTTPSHandler):
+    tls = ssl.create_default_context()
+    tls.set_alpn_protocols(["http/1.1"])
+
+    def https_open(self, req):
+        return self.do_open(_StoppableHTTPS, req, context=self.tls)
+
+
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *_args, **_kwargs):
         return None  # urllib then returns the 3xx as an HTTPError, which ``send`` returns.
 
 
-_opener = urllib.request.build_opener(_NoRedirects)
+_opener = urllib.request.build_opener(_HTTP, _HTTPS, _NoRedirects)
 
 
 def send(request, timeout):
@@ -40,7 +82,7 @@ def send(request, timeout):
     except urllib.error.HTTPError as error:
         return error
     except (OSError, HTTPException, ValueError):
-        raise Unreachable() from None
+        raise _broken() from None
 
 
 class Response:
@@ -64,9 +106,10 @@ class Response:
             try:
                 body = self._raw.read(MAX_BODY)
             except (OSError, HTTPException, ValueError):
-                raise Unreachable() from None
+                raise _broken() from None
             finally:
                 self.close()
+            current().check()  # A body cut short by Stop is not a reply.
             try:
                 data = json.loads(body)
             except ValueError:
@@ -82,8 +125,9 @@ class Response:
                 try:
                     line = self._raw.readline(MAX_BODY)
                 except (OSError, HTTPException, ValueError):
-                    raise Unreachable() from None
+                    raise _broken() from None
                 if not line:
+                    current().check()  # A stream cut short by Stop is not a finished reply.
                     break
                 try:
                     line = line.decode("utf-8").rstrip("\r\n")
@@ -134,8 +178,10 @@ def request(method, url, *, headers=None, json_body=None, form=None, timeout=30,
     """Send one request and return its Response, whatever the status.
 
     ``retries`` repeats a request that got no response or a 408, 409, 429 or 5xx status, waiting
-    as the server asks (up to a minute) or with exponential backoff.
+    as the server asks (up to a minute) or with exponential backoff. Raises ``Cancelled`` once the
+    owner stops the request.
     """
+    job = current()
     headers = {"Accept": "application/json", "User-Agent": "Veyra", **(headers or {})}
     body = None
     if json_body is not None:
@@ -145,6 +191,7 @@ def request(method, url, *, headers=None, json_body=None, form=None, timeout=30,
         body = urllib.parse.urlencode(form).encode("ascii")
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     for attempt in range(retries + 1):
+        job.check()
         prepared = urllib.request.Request(url, data=body, headers=headers, method=method)
         try:
             response = Response(send(prepared, timeout))

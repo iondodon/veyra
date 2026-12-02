@@ -58,6 +58,7 @@ Never read, print or copy anything under `state/secrets/`.
 | `conversation.py` | `Conversation`: what Veyra does with each message: setup phrases, choosing a service, sign-in, approvals, running commands, asking the model. |
 | `intents.py` | `parse_intent(text)`: recognises setup phrases such as "Use my Claude subscription" without a model. |
 | `commands.py` | `run_command(command)`: runs one approved shell command from the repository root. |
+| `cancellation.py` | Stopping the message being handled: blocking work registers how to end itself (kill a process group, shut down a socket), and `Cancelled` is raised where it was waiting. |
 | `host_browser.py` | Opens a sign-in link in a browser on the computer running Veyra. |
 | `release_notes.py` | Validates `release_notes.json`, shown once each new version is ready. |
 | `server.py` | The HTTP server: pages, JSON API, network password, update monitor injection. |
@@ -107,6 +108,7 @@ Basic auth as `veyra` with the network password. POSTs must come from the page's
 | `GET /_health` | `{ready, busy}`. |
 | `GET /api/keys` | Which API keys are saved, and whether this client may save one. |
 | `POST /api/messages` | `{text, approval_id?}`. |
+| `POST /api/cancel` | `{}`. Stops the message being handled; 409 when Veyra is idle. Status shows `stopping` and `working_seconds`. |
 | `POST /api/keys` | `{provider, key}`. Local clients only. |
 | `POST /api/password` | `{current_password, new_password}`. |
 

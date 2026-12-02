@@ -8,11 +8,13 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from cancellation import Cancellation, Cancelled, scope
 import commands
 import host_browser
 from intents import approval_answer, parse_intent
@@ -170,6 +172,33 @@ class Commands(unittest.TestCase):
         self.assertIsNone(result.exit_code)
         self.assertEqual(result.timed_out_after, 1)
         self.assertEqual(commands.describe(result), "started\nTimed out after 1 seconds.")
+
+    def test_timeouts_end_what_the_command_started(self):
+        with tempfile.TemporaryDirectory() as directory:
+            commands.run_command("(sleep 2; touch survived) & sleep 5", cwd=directory, timeout=1)
+            time.sleep(2.5)
+            self.assertFalse((Path(directory) / "survived").exists())
+
+    def test_stop_kills_a_running_command_and_keeps_its_output(self):
+        job = Cancellation()
+        threading.Timer(0.5, job.cancel).start()
+        started = time.monotonic()
+        with tempfile.TemporaryDirectory() as directory, scope(job):
+            result = commands.run_command("echo started; (sleep 2; touch survived) & sleep 30", cwd=directory)
+            time.sleep(2.5)
+            self.assertFalse((Path(directory) / "survived").exists())
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertTrue(result.stopped)
+        self.assertIsNone(result.exit_code)
+        self.assertEqual(commands.describe(result), "started\nStopped before it finished.")
+
+    def test_a_stopped_request_runs_no_more_commands(self):
+        job = Cancellation()
+        job.cancel()
+        with tempfile.TemporaryDirectory() as directory, scope(job):
+            with self.assertRaises(Cancelled):
+                commands.run_command("touch ran", cwd=directory)
+            self.assertFalse((Path(directory) / "ran").exists())
 
     def test_long_output_is_truncated_for_display(self):
         result = commands.CommandResult("x", "a" * 70000, "", 0, None)

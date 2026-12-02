@@ -7,6 +7,7 @@ const log = $("#messages");
 const conversation = $("#conversation");
 const input = $("#message");
 const sendButton = $("#send");
+const stopButton = $("#stop");
 const settings = $(".settings");
 const apiDialog = $("#api-dialog");
 const passwordDialog = $("#password-dialog");
@@ -22,6 +23,7 @@ let historyLoaded = false;  // Entries already there when the page opens never a
 let notice = "";
 let authorization = "";     // Set after a password change, so this tab stays signed in.
 let polling = Promise.resolve();
+let stopping = false;       // A Stop request is on its way.
 const saving = {message: false, password: false, key: false};
 
 // The log -------------------------------------------------------------------------------
@@ -250,13 +252,26 @@ function activityLine() {
   if (notice) return notice;
   if (!connected) return "Reconnecting to Veyra…";
   if (!status.ready) return "Veyra is starting…";
-  if (status.busy) return "Veyra is working…";
+  if (status.busy && (stopping || status.stopping)) return "Stopping…";
+  if (status.busy) return "Veyra is working…" + elapsed();
   return status.approval_id ? "Veyra is waiting for your answer on the commands above." : "";
+}
+
+function elapsed() {
+  // How long this request has run, once that is long enough to matter. Stop ends it any time.
+  const seconds = Number(status.working_seconds);
+  if (!Number.isFinite(seconds) || seconds < 10) return "";
+  return " " + Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }
 
 function refresh() {
   const open = available();
   const service = status.service || {};
+  const working = connected && status.ready && status.busy;
+  if (!status.busy) stopping = false;
+  sendButton.hidden = working;
+  stopButton.hidden = !working;
+  stopButton.disabled = stopping || Boolean(status.stopping);
   sendButton.disabled = !open || !input.value.trim();
   $$("[data-message]").forEach(button => { button.disabled = !open; });
   $$("[data-approval]").forEach(button => { button.disabled = !open || button.dataset.approval !== status.approval_id; });
@@ -369,6 +384,25 @@ async function send(text, approvalId = null) {
   }
 }
 
+async function stopRequest() {
+  if (stopping || !status.busy) return;
+  stopping = true;
+  notice = "";
+  refresh();
+  try {
+    const response = await fetch("/api/cancel", {method: "POST", headers: headers(true), body: "{}"});
+    // 409: the request finished on its own first, which is just as good.
+    if (!response.ok && response.status !== 409) {
+      throw new Error((await response.json()).error || "Could not stop the request.");
+    }
+  } catch (error) {
+    stopping = false;
+    notice = error.message;
+  } finally {
+    refresh();
+  }
+}
+
 function clearDraft() {
   input.value = "";
   input.style.height = "";
@@ -394,6 +428,7 @@ input.addEventListener("input", () => {
   refresh();
 });
 $$("[data-message]").forEach(button => button.addEventListener("click", () => send(button.dataset.message)));
+stopButton.addEventListener("click", stopRequest);
 
 // Settings drawer -----------------------------------------------------------------------
 

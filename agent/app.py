@@ -2,7 +2,7 @@
 """Veyra's agent: the web app on port 3000 and the conversation behind it.
 
 One worker thread handles chat messages in order. The web server only records messages,
-queues them, and reads the chat log and status.
+queues them, reads the chat log and status, and can stop the message being handled.
 """
 
 import base64
@@ -17,7 +17,10 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
+import cancellation
+from cancellation import Cancellation
 from conversation import Conversation, NAMES
 from intents import approval_answer
 import providers
@@ -60,6 +63,8 @@ class App:
         self.session_start = self.store.last_event_id()
         self.ready = False
         self.busy = False
+        self.job = None        # the Cancellation of the message being handled, while busy
+        self.started = 0.0     # when that message was accepted (time.monotonic())
         self.lock = threading.Lock()
         self.inbox = queue.Queue()
         self.accepted = set()  # Fingerprints of Authorization headers that matched the password.
@@ -92,15 +97,22 @@ class App:
             self.post(self.notes["instructions"], kind="update", title=self.notes["summary"],
                       links=self.notes["links"], commit=self.commit)
         self.ready = True
-        while (message := self.inbox.get()) is not None:
+        while (item := self.inbox.get()) is not None:
+            job, message = item
             try:
-                self.conversation.handle(*message)
+                with cancellation.scope(job):
+                    self.conversation.handle(*message)
             except Exception as error:
                 self.post(f"Veyra couldn't complete that request: {error}", role="system", kind="error")
             finally:
-                self.busy = False
+                with self.lock:
+                    self.busy, self.job = False, None
 
     def stop(self):
+        with self.lock:
+            job = self.job
+        if job:
+            job.cancel()
         self.inbox.put(None)
 
     # What the web server asks ------------------------------------------------------------
@@ -110,7 +122,11 @@ class App:
         approval_id = service.pop("approval_id")
         if not local:
             service["sign_in_url"] = None  # The sign-in callback only works on Veyra's computer.
-        return {"ready": self.ready, "busy": self.busy, "approval_id": approval_id, "service": service,
+        job = self.job
+        working = int(time.monotonic() - self.started) if job else None
+        return {"ready": self.ready, "busy": self.busy, "working_seconds": working,
+                "stopping": bool(job and job.cancelled),
+                "approval_id": approval_id, "service": service,
                 "session_id": self.session_id, "ui_version": self.session_id, "commit": self.commit,
                 "password_is_default": self.vault.password_is_default(), "local_client": local}
 
@@ -137,9 +153,18 @@ class App:
                 return 409, {"error": "Veyra is still working on your last message."}
             if approval_answer(text) and (not approval_id or approval_id != self.conversation.status["approval_id"]):
                 return 409, {"error": "That command request is no longer active."}
-            self.busy = True
+            self.busy, self.job, self.started = True, Cancellation(), time.monotonic()
             self.post(text, role="user")
-            self.inbox.put((text, approval_id))
+            self.inbox.put((self.job, (text, approval_id)))
+        return 202, {"ok": True}
+
+    def cancel(self, payload):
+        """Stop the message being handled: whatever it is waiting for ends at once."""
+        with self.lock:
+            job = self.job
+        if job is None:
+            return 409, {"error": "Veyra isn't working on a request."}
+        job.cancel()
         return 202, {"ok": True}
 
     def key_settings(self, local):

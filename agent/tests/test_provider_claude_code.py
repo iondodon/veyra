@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from test_provider_support import context, temp_dir, temp_vault
 
+from cancellation import Cancellation, Cancelled, scope
+
 import providers
 from providers import CommandResult, ProviderError, claude_code
 from providers.claude_code import ClaudeCode, REQUEST_FAILED, sign_in_callback
@@ -34,6 +36,9 @@ case " $* " in
   *" --print "*)
     cat > "$call.stdin"
     p=$(cat "$dir/prints" 2>/dev/null || echo 0); p=$((p + 1)); echo "$p" > "$dir/prints"
+    if [ -f "$dir/reply.$p.sleep" ]; then
+      sleep "$(cat "$dir/reply.$p.sleep")" & echo "$!" > "$dir/reply.$p.child"; wait
+    fi
     cat "$dir/reply.$p"; exit "$(cat "$dir/reply.$p.code" 2>/dev/null || echo 0)" ;;
 esac
 """
@@ -275,24 +280,45 @@ class ClaudeCodeTests(unittest.TestCase):
         self.assertEqual((answer.search.searches, answer.search.failures, answer.search.sources), (0, 1, []))
         self.assertIsNone(provider.ask("Veyra", "Hello", web_search=True).search)
 
-    def test_running_out_of_steps_or_time_is_explained(self):
+    def test_running_out_of_steps_is_explained(self):
         self.write("reply.1", reply(is_error=True, subtype="error_max_turns"))
         self.write("reply.1.code", "1")
         provider = providers.create("claude", self.context())
         with self.assertRaisesRegex(ProviderError, "all 10 of its steps"):
             provider.ask("Veyra", "Research this", web_search=True)
-        run, timeouts = provider.client.run, []
-
-        def slow(args, *, timeout=15, stdin_text=None):
-            if "--print" not in args:
-                return run(args, timeout=timeout, stdin_text=stdin_text)  # the sign-in check
-            timeouts.append(timeout)
-            raise claude_code.subprocess.TimeoutExpired("claude", timeout)
-        with patch.object(provider.client, "run", side_effect=slow), \
-                self.assertRaisesRegex(ProviderError, "within 10 minutes"):
-            provider.ask("Veyra", "Research this", web_search=True)
-        self.assertEqual(timeouts, [600])
         self.assertEqual(provider._history, [])
+
+    def test_a_reply_has_no_time_limit_and_stop_ends_claude_code_at_once(self):
+        self.write("reply.1", reply("Too late"))
+        self.write("reply.1.sleep", "30")
+        provider = providers.create("claude", self.context())
+        job, outcome = Cancellation(), []
+
+        def ask():
+            with scope(job):
+                try:
+                    outcome.append(provider.ask("Veyra", "Think for a long time", web_search=True))
+                except Cancelled as stopped:
+                    outcome.append(stopped)
+        with patch.object(claude_code.subprocess.Popen, "communicate", autospec=True,
+                          side_effect=claude_code.subprocess.Popen.communicate) as communicate:
+            worker = threading.Thread(target=ask)
+            worker.start()
+            child = self.fake / "reply.1.child"
+            deadline = time.monotonic() + 5
+            while not child.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            stopped_at = time.monotonic()
+            job.cancel()
+            worker.join(5)
+        self.assertLess(time.monotonic() - stopped_at, 2)
+        self.assertIsInstance(outcome[0], Cancelled)
+        self.assertTrue(gone(int(child.read_text())))  # Claude Code's own children end too.
+        self.assertEqual(provider._history, [])
+        # The reply waited with no time limit; only the sign-in checks have one.
+        timeouts = [call.kwargs.get("timeout") for call in communicate.call_args_list]
+        self.assertIn(None, timeouts)
+        self.assertEqual({timeout for timeout in timeouts if timeout is not None}, {15})
 
     def test_requests_recheck_the_subscription_and_never_fall_back_to_the_api(self):
         provider = providers.create("claude", self.context(ANTHROPIC_API_KEY="sk-paid-key"))

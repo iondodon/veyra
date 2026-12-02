@@ -4,8 +4,11 @@ import threading
 import unittest
 import urllib.request
 
+import time
+
 from test_provider_support import FakeResponse, Network
 
+from cancellation import Cancellation, Cancelled, scope
 from providers import http
 
 
@@ -150,3 +153,91 @@ class LoopbackTransportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Unanswered(BaseHTTPRequestHandler):
+    """A server that takes the request, then never finishes answering (until the test ends)."""
+
+    def do_GET(self):
+        if self.path == "/ok":
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+            return
+        if self.path == "/stream":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(b'data: {"type": "first"}\n\n')
+            self.wfile.flush()
+        self.server.arrived.set()
+        self.server.finish.wait(30)
+
+    def log_message(self, *_args):
+        pass
+
+
+class StopTests(unittest.TestCase):
+    def setUp(self):
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Unanswered)
+        self.server.arrived, self.server.finish = threading.Event(), threading.Event()
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.server.finish.set)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def stopped_after_arrival(self, work):
+        """Run ``work`` as a request, stop it once the server has it; (outcome, seconds it took to end)."""
+        job, outcome = Cancellation(), []
+
+        def run():
+            with scope(job):
+                try:
+                    outcome.append(work())
+                except Exception as error:  # noqa: BLE001 - the test checks which one
+                    outcome.append(error)
+        worker = threading.Thread(target=run)
+        worker.start()
+        self.assertTrue(self.server.arrived.wait(5))
+        stopped_at = time.monotonic()
+        job.cancel()
+        worker.join(5)
+        return outcome[0], time.monotonic() - stopped_at
+
+    def test_stop_ends_a_wait_for_the_reply(self):
+        outcome, seconds = self.stopped_after_arrival(
+            lambda: http.request("GET", self.url + "/wait", timeout=30).json())
+        self.assertIsInstance(outcome, Cancelled)
+        self.assertLess(seconds, 2)
+
+    def test_stop_ends_a_stream(self):
+        received = []
+
+        def read():
+            for event in http.request("GET", self.url + "/stream", timeout=30).events():
+                received.append(event)
+        outcome, seconds = self.stopped_after_arrival(read)
+        self.assertIsInstance(outcome, Cancelled)
+        self.assertLess(seconds, 2)
+        self.assertEqual(received, [{"type": "first"}])
+
+    def test_a_stopped_request_sends_nothing(self):
+        network = Network((200, {})).install(self)
+        job = Cancellation()
+        job.cancel()
+        with scope(job), self.assertRaises(Cancelled):
+            http.request("GET", "https://api.example/x")
+        self.assertEqual(network.seen, [])
+
+    def test_stop_ends_the_wait_before_a_retry(self):
+        job = Cancellation()
+        threading.Timer(0.2, job.cancel).start()
+        started = time.monotonic()
+        with scope(job), self.assertRaises(Cancelled):
+            http.sleep(30)
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_outside_a_request_nothing_is_stopped(self):
+        self.assertEqual(http.request("GET", self.url + "/ok", timeout=5).json(), {})

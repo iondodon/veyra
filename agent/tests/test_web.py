@@ -11,6 +11,8 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import App
+import cancellation
+from conversation import STOPPED
 from providers import CommandResult, Reply
 from providers.web_search import Search
 from server import WebServer, load_pages
@@ -153,6 +155,32 @@ class Chat(WebTest):
         self.assertEqual(reply["search"], {"searches": 1, "failures": 0, "sources": [
             {"title": "Leak [API key hidden]", "url": "https://docs.example/?k=[API key hidden]"}]})
         self.assertNotIn("sk-test-openai", json.dumps(self.events()))
+
+    def test_stop_ends_the_request_being_handled(self):
+        self.assertEqual(self.request("POST", "/api/cancel", {})[0], 409)
+        self.app.vault.save_api_key("openai", "sk-test-openai-123")
+        self.say("Use the OpenAI API.")
+        started = threading.Event()
+
+        def ask(instructions, text, **options):
+            started.set()
+            cancellation.current().wait(10)  # A long model request; Stop ends the wait.
+            return Reply("Too late.", [])
+        self.world.provider.ask = ask
+        self.assertEqual(self.request("POST", "/api/messages", {"text": "Think"})[0], 202)
+        self.assertTrue(started.wait(5))
+        status = self.events()["status"]
+        self.assertEqual((status["busy"], status["stopping"], status["working_seconds"]), (True, False, 0))
+        self.assertEqual(self.request("POST", "/api/cancel", {}, origin=False)[0], 403)
+        self.assertEqual(self.request("POST", "/api/cancel", {})[0], 202)
+        wait_for(lambda: not self.app.busy)
+        data = self.events()
+        self.assertEqual(data["events"][-1]["text"], STOPPED)
+        self.assertNotIn("Too late.", json.dumps(data))
+        self.assertEqual((data["status"]["stopping"], data["status"]["working_seconds"]), (False, None))
+        del self.world.provider.ask  # Back to the usual quick replies.
+        self.assertEqual(self.say("Hello")[0], 202)  # Veyra takes the next message as usual.
+        self.assertEqual(self.events()["events"][-1]["text"], "Done.")
 
     def test_approvals_must_match_the_pending_request(self):
         self.app.vault.save_api_key("openai", "sk-test-openai-123")

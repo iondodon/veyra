@@ -1,6 +1,6 @@
 {
-  "summary": "Veyra can now search the web through your service's own web search, for the ChatGPT and Claude subscriptions and the OpenAI and Anthropic APIs. It is on by default.",
-  "instructions": "Ask about something current, for example \"What is the latest Python release?\". The service decides when to search; the reply lists its sources underneath, or says if a search failed. Searches run at the service, so they need no approval; shell commands still do. The OpenAI and Anthropic APIs bill each search; the subscriptions use your plan. To turn search off, open Settings → Web search or send /search off; /search on turns it back on and /search shows the setting. Changing it starts a new model conversation; earlier messages stay in the chat.",
+  "summary": "You can now stop a request while Veyra works on it, and replies no longer have a time limit.",
+  "instructions": "Send something that takes a while. While Veyra works, the Send button becomes Stop and the line above the message box shows how long it has been working. Choose Stop to end the request at once: a model request or a running command ends, nothing more runs for it, and a short note says it was stopped. The model never sees the stopped reply or command output; send a new message when you're ready. Claude subscription replies no longer stop on their own after a few minutes; they take as long as they need until you stop them.",
   "links": [
     {
       "label": "Chat",

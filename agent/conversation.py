@@ -3,12 +3,17 @@
 The conversation owns the chosen service, background sign-ins and the command request waiting
 for the owner. Setup phrases are handled here without a model; everything else goes to the
 connected service, and commands it proposes run only after the owner approves them.
+
+The owner can stop a request while it runs (``cancellation``): the model request or command in
+progress ends at once, nothing more runs for it, and the model's conversation stays as it was.
 """
 
 from dataclasses import dataclass, field
 import threading
 import uuid
 
+import cancellation
+from cancellation import Cancelled
 import commands
 import host_browser
 from intents import parse_intent
@@ -38,6 +43,7 @@ SETUP_HELP = (
 )
 
 
+STOPPED = "Stopped. Veyra didn't finish that request; only what's shown above was done."
 SEARCH_SETTING = "web_search"   # saved as true or false; on when never set
 SEARCH_ON = ("Web search is on. When a question needs current information, the service searches the web "
              "itself, without asking first, and the reply lists its sources. Searches send your question's "
@@ -127,11 +133,18 @@ class Conversation:
             self.sign_in(self.choice, open_browser=False)
 
     def handle(self, text, approval_id=None):
+        job = cancellation.current()
         with self.lock:
             try:
+                job.check()  # Stopped while it waited its turn: don't start it.
                 self.respond(text, approval_id)
+            except Cancelled:
+                self.post(STOPPED, role="system")
             except ProviderError as error:
-                self.report(error)
+                if job.cancelled:  # The service failed because its request was stopped.
+                    self.post(STOPPED, role="system")
+                else:
+                    self.report(error)
 
     def respond(self, text, approval_id):
         if self.vault.contains_secret(text):
@@ -205,6 +218,7 @@ class Conversation:
             result.stdout, result.stderr = self.vault.redact(result.stdout), self.vault.redact(result.stderr)
             results.append(result)
             self.post(commands.describe(result), role="tool", kind="output")
+            cancellation.current().check()  # Stopped: the rest don't run, and the model isn't told.
         self.show(self.provider.report(self.instructions, results, web_search=self.web_search()))
 
     def show(self, reply):

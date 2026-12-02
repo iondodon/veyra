@@ -25,6 +25,10 @@ Web search is on for every service. When a question needs current information, t
 web itself, and the sources appear under the reply. The OpenAI and Anthropic APIs bill searches
 separately. Turn it off in **Settings → Web search** or with `/search off`.
 
+Replies have no time limit. While Veyra works, **Stop** replaces **Send** and ends the request at once:
+the model request or the running command stops, nothing more runs for it, and the model never sees the
+stopped reply or command output.
+
 From another device on your private network, open `http://COMPUTER_IP:3000`. The first network login is
 `veyra` / `veyra`; change it in **Settings**. HTTP is unencrypted, so use an encrypted tunnel on networks
 you don't trust.

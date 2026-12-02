@@ -6,7 +6,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from conversation import Conversation, INTRO, SETUP_HELP
+from cancellation import Cancellation, scope
+from conversation import Conversation, INTRO, SETUP_HELP, STOPPED
 import providers
 from providers import CommandResult, ProviderError, Reply
 from store import Store
@@ -433,3 +434,60 @@ class WebSearch(ConversationTest):
         self.say("Check the date")
         self.assertEqual([event["kind"] for event in self.events[-1:]], ["approval"])
         self.assertNotIn("search", self.events[-1])
+
+
+class Stopping(ConversationTest):
+    def stop_inside(self, job):
+        """A stand-in model request that the owner stops while it runs."""
+        def ask(instructions, text, **options):
+            job.cancel()
+            return job.check()
+        return ask
+
+    def test_a_stopped_model_request_leaves_a_short_note(self):
+        self.connect_api()
+        job = Cancellation()
+        self.world.provider.ask = self.stop_inside(job)
+        with scope(job):
+            self.say("Think for a long time")
+        self.assertEqual((self.events[-1]["text"], self.events[-1]["role"]), (STOPPED, "system"))
+        self.assertEqual(self.texts(kind="error"), [])
+
+    def test_a_service_error_caused_by_stopping_reads_as_stopped(self):
+        self.connect_api()
+        job = Cancellation()
+
+        def ask(instructions, text, **options):
+            job.cancel()
+            raise ProviderError("Connection to OpenAI was interrupted. Try again later.")
+        self.world.provider.ask = ask
+        with scope(job):
+            self.say("Hello")
+        self.assertEqual(self.texts()[-1], STOPPED)
+        self.assertEqual(self.texts(kind="error"), [])
+
+    def test_stopping_between_commands_runs_no_more_and_tells_the_model_nothing(self):
+        self.connect_api()
+        self.world.replies[:] = [Reply("Running both.", ["first", "second"])]
+        self.say("Do it")
+        job = Cancellation()
+
+        def run_command(command, cwd):
+            job.cancel()  # The owner stops while the first command runs.
+            return CommandResult(command, "partial", "", None, None, stopped=True)
+        self.conversation.run_command = run_command
+        with scope(job):
+            self.approve()
+        self.assertEqual([event["text"] for event in self.events[-3:]],
+                         ["$ first", "partial\nStopped before it finished.", STOPPED])
+        self.assertEqual(self.world.provider.reported, [])
+        self.assertIsNone(self.conversation.status["approval_id"])
+
+    def test_a_request_stopped_before_it_starts_does_nothing(self):
+        self.connect_api()
+        job = Cancellation()
+        job.cancel()
+        with scope(job):
+            self.say("Hello")
+        self.assertEqual(self.world.provider.asked, [])
+        self.assertEqual(self.texts()[-1], STOPPED)

@@ -146,6 +146,12 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 #send{flex-shrink:0;height:40px;padding:0 18px;border:0;border-radius:10px;background:var(--evergreen);color:var(--paper);font-size:15px;font-weight:600}
 #send:hover:not(:disabled){background:var(--evergreen-2)}
 #send:disabled{background:var(--fog-2);color:#6f7f77}
+/* While Veyra works, Stop takes Send's place: outlined, with a square stop mark. */
+#stop{display:inline-flex;align-items:center;gap:8px;flex-shrink:0;height:40px;padding:0 16px;border:1px solid var(--evergreen);border-radius:10px;background:var(--paper);color:var(--evergreen);font-size:15px;font-weight:600}
+#stop::before{content:"";width:10px;height:10px;border-radius:2px;background:currentColor}
+#stop:hover:not(:disabled){background:var(--fog-2)}
+#stop:disabled{border-color:var(--control);color:#6f7f77}
+#stop[hidden],#send[hidden]{display:none}
 .shortcuts{display:flex;align-items:center;gap:16px;min-height:40px;margin-top:4px;font-size:13px;color:var(--moss)}
 #model-status{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hint{margin:0 auto 0 0;white-space:nowrap}

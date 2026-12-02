@@ -58,8 +58,9 @@ class CommandResult:
     command: str
     stdout: str
     stderr: str
-    exit_code: int | None    # None when it timed out
+    exit_code: int | None    # None when it timed out or was stopped
     timed_out_after: int | None = None  # seconds, when it timed out
+    stopped: bool = False    # the owner stopped the request while it ran
 
 
 def parse_choice(text):
@@ -192,7 +193,9 @@ class Conversation:
 
 def result_json(result):
     """One command's result as the model sees it."""
-    if result.exit_code is None:
+    if result.stopped:
+        outcome = {"type": "stopped"}
+    elif result.exit_code is None:
         outcome = {"type": "timeout", "seconds": result.timed_out_after}
     else:
         outcome = {"type": "exit", "exit_code": result.exit_code}

@@ -4,6 +4,9 @@ Claude Code owns sign-in and token refresh, in its own config directory. Its cus
 MCP servers are off, and so are its tools, except WebSearch when web search is on: that search runs
 at Anthropic under the subscription. It proposes commands as structured data, and Veyra's approval
 loop is the only thing that runs them. API billing is never used.
+
+A reply has no time limit: it takes as long as Claude needs, and the owner can stop it from the
+chat, which kills Claude Code and everything it started.
 """
 
 import json
@@ -21,6 +24,8 @@ import time
 from urllib.parse import parse_qs, urlsplit
 import uuid
 
+from cancellation import current, kill_group
+
 from . import Call, Conversation, ProviderError, Turn, web_search
 
 DEFAULT_MODEL = "sonnet"
@@ -34,11 +39,8 @@ MANUAL_LINK_GRACE_SECONDS = 15
 POLL_SECONDS = 0.25
 MAX_COMMANDS = 32
 MAX_COMMAND_LENGTH = 20000
-# Each search and the final structured reply take a step of Claude Code's loop, and searches take time.
+# Each search and the final structured reply take a step of Claude Code's loop.
 STEPS = {False: 3, True: 10}                     # by whether web search is on
-TIMEOUT_SECONDS = {False: 180, True: 600}
-TIMED_OUT = ("Claude didn't finish within {minutes} minutes, so Veyra stopped the request. Try again, "
-             "or ask for a smaller step. API billing was not used.")
 OUT_OF_STEPS = ("Claude used all {steps} of its steps before finishing its reply, so Veyra stopped the "
                 "request. Try a narrower question or a smaller step. API billing was not used.")
 
@@ -145,9 +147,20 @@ class ClaudeCode:
         return [self.binary, "--safe-mode", "--setting-sources", "", *args]
 
     def run(self, args, *, timeout=15, stdin_text=None):
-        return subprocess.run(self.command(*args), env=self.env, cwd=self.directory, input=stdin_text,
-                              stdin=None if stdin_text is not None else subprocess.DEVNULL,
-                              capture_output=True, text=True, timeout=timeout, umask=0o077)
+        """Run Claude Code to the end. ``timeout=None`` waits until it finishes or the owner stops
+        the request (raises ``Cancelled``); a timeout raises ``subprocess.TimeoutExpired``."""
+        process = subprocess.Popen(
+            self.command(*args), env=self.env, cwd=self.directory,
+            stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, umask=0o077, start_new_session=True)
+        with current().abortable(kill_group(process)):
+            try:
+                stdout, stderr = process.communicate(stdin_text, timeout=timeout)
+            except BaseException:
+                stop(process)
+                process.communicate()
+                raise
+        return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
 
     def signed_in(self):
         """Signed in with a Claude subscription. Raises ProviderError if Claude Code can't tell."""
@@ -299,7 +312,7 @@ class ClaudeSubscription(Conversation):
 
     def _send(self, instructions, history, search):
         self.client.require_signed_in()
-        steps, timeout = STEPS[bool(search)], TIMEOUT_SECONDS[bool(search)]
+        steps = STEPS[bool(search)]
         args = ["--restricted", "--print", "--output-format", "stream-json", "--verbose",
                 "--json-schema", json.dumps(REPLY_SCHEMA), "--tools", "WebSearch" if search else "",
                 *(["--allowedTools", "WebSearch"] if search else []),
@@ -307,10 +320,8 @@ class ClaudeSubscription(Conversation):
                 "--no-session-persistence", "--max-turns", str(steps), "--model", self._requested,
                 "--system-prompt", instructions + SYSTEM_SUFFIX.format(tools=TOOLS_NOTE[bool(search)])]
         try:
-            result = self.client.run(args, timeout=timeout,
+            result = self.client.run(args, timeout=None,
                                      stdin_text=json.dumps({"conversation": history}, ensure_ascii=False))
-        except subprocess.TimeoutExpired:
-            raise ProviderError(TIMED_OUT.format(minutes=timeout // 60)) from None
         except OSError:
             raise ProviderError("Claude Code couldn't start. Install or update it, then try again.") from None
         try:
