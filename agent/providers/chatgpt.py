@@ -80,8 +80,8 @@ def plan_error(code, status=None, request_id=None):
         "subscription_sharing_user_unavailable":
             "The ChatGPT account is temporarily unavailable. Try again later.",
         "subscription_sharing_unsupported_capability":
-            "ChatGPT plan usage rejected a model or request feature. "
-            "Check CHATGPT_MODEL and the supported request format.",
+            "ChatGPT plan usage rejected a model or request feature. Check CHATGPT_MODEL. If it "
+            "keeps happening, turn web search off in Settings and try again. API billing was not used.",
         "subscription_sharing_invalid_user":
             "ChatGPT could not validate this account. " + LOGIN_HELP,
     }.get(code, "ChatGPT request failed. " + (

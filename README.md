@@ -21,6 +21,10 @@ Veyra. Save API keys only in **Settings → API keys** on localhost, never in ch
 Describe what you want in chat. Veyra proposes commands for your approval, implements the change, tests
 it, and commits the next version. The new version starts automatically and tells you what changed.
 
+Web search is on for every service. When a question needs current information, the service searches the
+web itself, and the sources appear under the reply. The OpenAI and Anthropic APIs bill searches
+separately. Turn it off in **Settings → Web search** or with `/search off`.
+
 From another device on your private network, open `http://COMPUTER_IP:3000`. The first network login is
 `veyra` / `veyra`; change it in **Settings**. HTTP is unencrypted, so use an encrypted tunnel on networks
 you don't trust.

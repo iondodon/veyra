@@ -5,6 +5,7 @@ from test_provider_support import context, temp_dir, temp_vault
 import providers
 from providers import CommandResult, Conversation, ProviderError, Turn, Call
 from providers.chatgpt import ChatGPTAccount
+from providers.web_search import Search
 
 
 class ChoiceTests(unittest.TestCase):
@@ -88,6 +89,7 @@ class Scripted(Conversation):
         super().__init__()
         self.turns = list(turns)
         self.sent = []
+        self.searching = []
 
     def _user_turns(self, text):
         return [("user", text)]
@@ -95,8 +97,9 @@ class Scripted(Conversation):
     def _result_turns(self, calls, results):
         return [("results", [(call.id, outputs) for call, outputs in zip(calls, results)])]
 
-    def _send(self, instructions, history):
+    def _send(self, instructions, history, web_search):
         self.sent.append(list(history))
+        self.searching.append(web_search)
         turn = self.turns.pop(0)
         if isinstance(turn, Exception):
             raise turn
@@ -201,6 +204,21 @@ class ConversationTests(unittest.TestCase):
             provider.report("rules", [exited("pwd")])
         provider.ask("rules", "Start over")
         self.assertEqual(provider.sent[1], [("user", "Start over")])
+
+    def test_search_is_offered_only_when_asked_and_reported_only_when_it_ran(self):
+        found = Search(searches=1, sources=[{"title": "Docs", "url": "https://docs.example/"}])
+        provider = Scripted(
+            Turn([("assistant", "plan")], "Checking", [Call("c1", ["date"])], search=Search()),
+            Turn([("assistant", "done")], "Done", [], search=found),
+        )
+        first = provider.ask("rules", "What changed?", web_search=True)
+        self.assertIsNone(first.search)  # A search summary with nothing in it is no search.
+        second = provider.report("rules", [exited("date")], web_search=True)
+        self.assertIs(second.search, found)
+        self.assertEqual(provider.searching, [True, True])
+        provider = Scripted(Turn([("assistant", "hi")], "Hi", []))
+        provider.ask("rules", "Hello")
+        self.assertEqual(provider.searching, [False])
 
 
 class ErrorTests(unittest.TestCase):

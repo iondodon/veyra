@@ -39,9 +39,27 @@ esac
 """
 
 
-def reply(text="Hello", commands=None, **fields):
-    return json.dumps({"is_error": False, "structured_output": {"text": text, "commands": commands or []},
-                       "modelUsage": {"claude-sonnet-fixture": {}}, **fields})
+def reply(text="Hello", commands=None, events=(), **fields):
+    """Claude Code's stream-json output: its start, any events of the turn, then the result."""
+    result = {"type": "result", "subtype": "success", "is_error": False,
+              "structured_output": {"text": text, "commands": commands or []},
+              "modelUsage": {"claude-sonnet-fixture": {}}, **fields}
+    return "\n".join(json.dumps(event) for event in [{"type": "system", "subtype": "init"}, *events, result]) + "\n"
+
+
+def searched(call_id, query, pages=None, *, links_text=None, error=False):
+    """The events of one WebSearch call: the model's tool call and the tool's result.
+
+    ``pages`` become structured ``tool_use_result`` data; ``links_text`` is the result text instead.
+    """
+    call = {"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": call_id, "name": "WebSearch", "input": {"query": query}}]}}
+    text = links_text if links_text is not None else f'Web search results for query: "{query}"'
+    result = {"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": call_id, "content": text, **({"is_error": True} if error else {})}]}}
+    if pages is not None:
+        result["tool_use_result"] = {"query": query, "results": [{"tool_use_id": "srvtoolu_1", "content": pages}]}
+    return [call, result]
 
 
 def ran(command, stdout=""):
@@ -184,13 +202,16 @@ class ClaudeCodeTests(unittest.TestCase):
         self.assertEqual(command[:3], ["--safe-mode", "--setting-sources", ""])
         for flag in ("--restricted", "--print", "--no-session-persistence", "--strict-mcp-config"):
             self.assertIn(flag, command)
-        for flag, value in (("--tools", ""), ("--mcp-config", '{"mcpServers":{}}'), ("--output-format", "json"),
-                            ("--permission-mode", "dontAsk"), ("--max-turns", "3"), ("--model", "sonnet")):
+        for flag, value in (("--tools", ""), ("--mcp-config", '{"mcpServers":{}}'),
+                            ("--output-format", "stream-json"), ("--permission-mode", "dontAsk"),
+                            ("--max-turns", "3"), ("--model", "sonnet")):
             self.assertEqual(command[command.index(flag) + 1], value)
         self.assertEqual(json.loads(command[command.index("--json-schema") + 1])["required"], ["text", "commands"])
         system = command[command.index("--system-prompt") + 1]
         self.assertTrue(system.startswith("Veyra instructions\n\nReturn the response as structured data"))
-        for forbidden in ("--bare", "--dangerously-skip-permissions"):
+        self.assertIn("You have no direct tools, and web search is off.", system)
+        self.assertIsNone(first.search)
+        for forbidden in ("--bare", "--dangerously-skip-permissions", "--allowedTools"):
             self.assertNotIn(forbidden, command)
         self.assertEqual(prints[-1]["umask"], "0077")
         history = prints[-1]["stdin"]["conversation"]
@@ -205,7 +226,7 @@ class ClaudeCodeTests(unittest.TestCase):
     def test_failed_or_malformed_replies_do_not_advance_history_or_expose_logs(self):
         provider = providers.create("claude", self.context())
         failures = [reply(is_error=True), reply(commands=[None]), reply(commands=[""]),
-                    json.dumps({"is_error": False, "structured_output": {"text": "Missing commands"}}),
+                    json.dumps({"type": "result", "is_error": False, "structured_output": {"text": "Missing commands"}}),
                     reply(commands=["ls"] * 33), reply(commands=["x" * 20001]), "secret-cli-output"]
         for n, failure in enumerate(failures, start=1):
             self.write(f"reply.{n}", failure)
@@ -216,6 +237,62 @@ class ClaudeCodeTests(unittest.TestCase):
             self.assertEqual(str(raised.exception), REQUEST_FAILED)
             self.assertEqual(provider._history, [])
             self.assertEqual(provider.model, "sonnet")
+
+    def test_web_search_offers_only_websearch_and_reports_what_it_found(self):
+        events = (searched("toolu_1", "python release", [
+                      {"title": "Python  3.14\nrelease", "url": "https://www.python.org/downloads/"},
+                      {"title": "Script", "url": "javascript:alert(1)"},
+                      {"title": "Login", "url": "https://user:pass@evil.example/"}])
+                  + searched("toolu_2", "news", links_text='Web search results for query: "news"\n\n'
+                             'Links: [{"title":"News","url":"https://news.example/a"},'
+                             '{"title":"Again","url":"https://www.python.org/downloads/"}]\n\nSummary text.'))
+        # A search may bring a second model into the usage; the requested one is still recognised.
+        self.write("reply.1", reply("Python 3.14 is current.", events=events,
+                                    modelUsage={"claude-haiku-5-5": {}, "claude-sonnet-5-5": {}}))
+        provider = providers.create("claude", self.context())
+        answer = provider.ask("Veyra", "Latest Python?", web_search=True)
+        self.assertEqual(answer.text, "Python 3.14 is current.")
+        self.assertEqual((answer.search.searches, answer.search.failures), (2, 0))
+        self.assertEqual(answer.search.sources, [
+            {"title": "Python 3.14 release", "url": "https://www.python.org/downloads/"},
+            {"title": "News", "url": "https://news.example/a"}])
+        self.assertEqual(provider.model, "claude-sonnet-5-5")
+        command = self.args(next(call for call in self.calls() if call["stdin"] is not None))
+        for flag, value in (("--tools", "WebSearch"), ("--allowedTools", "WebSearch"), ("--max-turns", "10")):
+            self.assertEqual(command[command.index(flag) + 1], value)
+        self.assertIn("Your only direct tool is WebSearch", command[command.index("--system-prompt") + 1])
+        # The conversation keeps only the reply; the search events are not replayed.
+        self.assertEqual(provider._history[-1]["content"], {"text": "Python 3.14 is current.", "commands": [],
+                                                            "call_id": None})
+
+    def test_failed_searches_count_and_other_tool_results_do_not(self):
+        stray = {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_unknown", "content": 'Links: [{"title":"X","url":"https://x.example"}]'}]}}
+        self.write("reply.1", reply("I couldn't search.", events=searched("toolu_1", "q", error=True) + [stray]))
+        self.write("reply.2", reply("No search needed."))
+        provider = providers.create("claude", self.context())
+        answer = provider.ask("Veyra", "Search something", web_search=True)
+        self.assertEqual((answer.search.searches, answer.search.failures, answer.search.sources), (0, 1, []))
+        self.assertIsNone(provider.ask("Veyra", "Hello", web_search=True).search)
+
+    def test_running_out_of_steps_or_time_is_explained(self):
+        self.write("reply.1", reply(is_error=True, subtype="error_max_turns"))
+        self.write("reply.1.code", "1")
+        provider = providers.create("claude", self.context())
+        with self.assertRaisesRegex(ProviderError, "all 10 of its steps"):
+            provider.ask("Veyra", "Research this", web_search=True)
+        run, timeouts = provider.client.run, []
+
+        def slow(args, *, timeout=15, stdin_text=None):
+            if "--print" not in args:
+                return run(args, timeout=timeout, stdin_text=stdin_text)  # the sign-in check
+            timeouts.append(timeout)
+            raise claude_code.subprocess.TimeoutExpired("claude", timeout)
+        with patch.object(provider.client, "run", side_effect=slow), \
+                self.assertRaisesRegex(ProviderError, "within 10 minutes"):
+            provider.ask("Veyra", "Research this", web_search=True)
+        self.assertEqual(timeouts, [600])
+        self.assertEqual(provider._history, [])
 
     def test_requests_recheck_the_subscription_and_never_fall_back_to_the_api(self):
         provider = providers.create("claude", self.context(ANTHROPIC_API_KEY="sk-paid-key"))

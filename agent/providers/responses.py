@@ -1,7 +1,7 @@
 """The OpenAI Responses API, for the ChatGPT plan (OAuth) and the OpenAI API (API key).
 
 Requests are stateless (``store: false``): every request carries the whole conversation,
-including encrypted reasoning, replayed exactly as the API returned it.
+including encrypted reasoning and hosted web searches, replayed exactly as the API returned it.
 """
 
 import json
@@ -9,6 +9,7 @@ import json
 from vault import VaultError
 
 from . import (Call, Conversation, ProviderError, Turn, api_error, http, valid_commands)
+from . import web_search
 from .chatgpt import RESOURCE, error_code, plan_error, plan_models
 
 URL = RESOURCE + "/responses"
@@ -32,6 +33,8 @@ PLAN_TOOLS = [{
     "tools": [SHELL_FUNCTION],
 }]
 API_TOOLS = [SHELL_FUNCTION]
+# The service's own web search: it runs the searches and returns web_search_call items.
+WEB_SEARCH_TOOL = {"type": "web_search"}
 
 
 def without_none(value):
@@ -63,10 +66,10 @@ class ResponsesProvider(Conversation):
                  "output": json.dumps(outputs, ensure_ascii=False)}
                 for call, outputs in zip(calls, results)]
 
-    def _send(self, instructions, items):
+    def _send(self, instructions, items, search):
         body = {
             "model": self.model, "instructions": instructions or "", "input": items,
-            "tools": self.tools, "store": False, "stream": True,
+            "tools": self.tools + ([WEB_SEARCH_TOOL] if search else []), "store": False, "stream": True,
             "include": ["reasoning.encrypted_content"],
         }
         headers = {**self._headers(), "Accept": "text/event-stream"}
@@ -99,7 +102,7 @@ class ResponsesProvider(Conversation):
         replay = [without_none(item) for item in output]
         if text and not any(item.get("type") == "message" for item in output):
             replay.append({"role": "assistant", "content": text})
-        return Turn(replay, text, calls)
+        return Turn(replay, text, calls, search=web_search.responses(output))
 
     def _read(self, events):
         """Collect finished items, text and the terminal response; raise on failure events."""
@@ -128,7 +131,8 @@ class ResponsesProvider(Conversation):
         return finished, final, texts
 
     def _calls(self, output):
-        """The shell calls in a reply. Anything else that calls a tool rejects the whole reply."""
+        """The shell calls in a reply. Web searches already ran at the service; any other tool
+        call rejects the whole reply."""
         calls = []
         for item in output:
             kind = item.get("type")
@@ -144,7 +148,7 @@ class ResponsesProvider(Conversation):
                 if not valid_commands(commands) or not isinstance(item.get("call_id"), str):
                     raise ProviderError(f"{self.label} returned invalid shell commands; no commands were executed.")
                 calls.append(Call(item["call_id"], commands))
-            elif isinstance(kind, str) and kind.endswith("_call"):
+            elif isinstance(kind, str) and kind.endswith("_call") and kind != "web_search_call":
                 raise ProviderError(f"{self.label} requested an unknown local tool.")
         return calls
 

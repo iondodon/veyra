@@ -72,7 +72,7 @@ class FirstStart(ConversationTest):
         self.assertIn("Claude subscription", self.events[0]["text"])
         self.assertIn("API key form", self.events[0]["text"])
         self.assertEqual(self.conversation.status, {"provider": None, "model": None, "connected": False,
-                                                    "sign_in_url": None, "approval_id": None})
+                                                    "sign_in_url": None, "approval_id": None, "web_search": True})
         self.assertEqual(self.world.logins + [p.name for p in self.world.created], [])
 
     def test_chat_before_choosing_points_to_setup_without_a_model(self):
@@ -308,7 +308,7 @@ class LoggingOut(ConversationTest):
         self.say("Sign out")
         self.assertEqual(self.world.logouts, ["chatgpt"])
         self.assertEqual(self.conversation.status, {"provider": None, "model": None, "connected": False,
-                                                    "sign_in_url": None, "approval_id": None})
+                                                    "sign_in_url": None, "approval_id": None, "web_search": True})
         self.assertEqual(self.events[-1]["kind"], "setup")
         self.assertTrue(self.events[-1]["text"].startswith("Signed out of ChatGPT."))
         self.assertEqual(provider.asked, ["List"])
@@ -352,7 +352,7 @@ class ModelResolution(ConversationTest):
         self.world.signed["claude"] = True
         self.say("Use my Claude subscription.")
 
-        def resolve(instructions, text):
+        def resolve(instructions, text, **options):
             self.world.provider.model = "claude-sonnet-5-5"
             return Reply("Hi!", [])
         self.world.provider.ask = resolve
@@ -363,3 +363,73 @@ class ModelResolution(ConversationTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WebSearch(ConversationTest):
+    def test_search_is_on_by_default_for_questions_and_command_results(self):
+        self.connect_api()
+        self.world.replies[:] = [Reply("Let me check.", ["date"]), Reply("Done.", [])]
+        self.say("What day is it?")
+        self.approve()
+        self.assertEqual(self.world.provider.searching, [True, True])
+        self.assertIs(self.conversation.status["web_search"], True)
+        self.say("Show settings.")
+        self.assertTrue(self.texts()[-1].endswith("Web search is on."))
+
+    def test_turning_search_off_is_saved_and_starts_a_new_model_conversation(self):
+        self.connect_api()
+        self.say("/SEARCH  off")
+        self.assertIs(self.store.setting("web_search"), False)
+        self.assertIs(self.conversation.status["web_search"], False)
+        self.assertEqual(self.world.provider.forgotten, 1)
+        self.assertTrue(self.texts()[-1].startswith("Web search is off."))
+        self.assertIn("new conversation", self.texts()[-1])
+        self.say("Hello")
+        self.assertEqual(self.world.provider.searching, [False])
+        self.say("/search")
+        self.assertTrue(self.texts()[-1].startswith("Web search is off."))
+        self.say("/search off")
+        self.assertEqual(self.world.provider.forgotten, 1)  # Unchanged: nothing to start over.
+        self.say("/search on")
+        self.assertEqual((self.store.setting("web_search"), self.world.provider.forgotten), (True, 2))
+        self.say("/search maybe")
+        self.assertIn("/search on", self.texts()[-1])
+        self.assertEqual(self.world.provider.asked, ["Hello"])  # Search commands never reach the model.
+
+    def test_the_choice_is_remembered_after_a_restart(self):
+        self.say("/search off")
+        restarted = Conversation(post=lambda *args, **fields: None, settings=self.store, root=self.conversation.root,
+                                 instructions="Be Veyra.", context=self.conversation.context)
+        self.assertIs(restarted.status["web_search"], False)
+
+    def test_search_can_change_before_a_service_is_chosen(self):
+        self.say("/search off")
+        self.assertEqual(self.texts()[-1], "Web search is off. Turn it back on in Settings or with /search on.")
+        self.connect_api()
+        self.say("Hello")
+        self.assertEqual(self.world.provider.searching, [False])
+
+    def test_search_waits_for_a_pending_command_request(self):
+        self.connect_api()
+        self.world.replies[:] = [Reply("Let me look.", ["ls"])]
+        self.say("What's here?")
+        self.say("/search off")
+        self.assertIn("pending command request", self.texts()[-1])
+        self.assertIsNot(self.store.setting("web_search"), False)
+        self.assertEqual(self.world.provider.forgotten, 0)
+
+    def test_sources_travel_with_the_reply(self):
+        self.connect_api()
+        found = providers.web_search.Search(searches=2, failures=1, sources=[
+            {"title": "Docs", "url": "https://docs.example/a"}])
+        self.world.replies[:] = [Reply("Here's what I found.", [], found), Reply("", [], found),
+                                 Reply("", ["date"], None)]
+        self.say("Search the docs")
+        self.assertEqual(self.events[-1]["text"], "Here's what I found.")
+        self.assertEqual(self.events[-1]["search"], {"searches": 2, "failures": 1, "sources": [
+            {"title": "Docs", "url": "https://docs.example/a"}]})
+        self.say("Again")
+        self.assertEqual((self.events[-1]["text"], self.events[-1]["search"]["searches"]), ("(No text response.)", 2))
+        self.say("Check the date")
+        self.assertEqual([event["kind"] for event in self.events[-1:]], ["approval"])
+        self.assertNotIn("search", self.events[-1])

@@ -252,6 +252,39 @@ class ChatGPTPlanTests(unittest.TestCase):
         with self.assertRaisesRegex(ProviderError, "unknown local tool"):
             self.provider().ask("", "hello")
 
+    def test_web_search_is_a_hosted_tool_whose_calls_and_citations_are_reported(self):
+        cited = message("Python 3.14 is current, per python.org.")
+        cited["content"][0]["annotations"] = [
+            {"type": "url_citation", "start_index": 0, "end_index": 10, "url": "https://www.python.org/downloads/",
+             "title": "Download Python"},
+            {"type": "url_citation", "start_index": 11, "end_index": 20, "url": "https://www.python.org/downloads/",
+             "title": "Duplicate"},
+            {"type": "url_citation", "start_index": 0, "end_index": 1, "url": "file:///etc/passwd", "title": "Local"},
+            {"type": "file_citation", "file_id": "f", "filename": "notes.txt"}]
+        search_call = {"type": "web_search_call", "id": "ws_1", "status": "completed",
+                       "action": {"type": "search", "query": "latest python"}}
+        failed_call = {"type": "web_search_call", "id": "ws_2", "status": "failed", "action": {"type": "search"}}
+        network = self.network(completed(REASONING, search_call, failed_call, cited),
+                               completed(message("Plain"), response_id="resp_2"))
+        provider = self.provider()
+        answer = provider.ask("", "Latest Python?", web_search=True)
+        self.assertEqual(answer.text, "Python 3.14 is current, per python.org.")
+        self.assertEqual((answer.search.searches, answer.search.failures), (1, 1))
+        self.assertEqual(answer.search.sources, [{"title": "Download Python", "url": "https://www.python.org/downloads/"}])
+        self.assertIsNone(provider.ask("", "Thanks", web_search=True).search)
+        first, second = self.bodies(network)
+        # Hosted search sits beside the namespace; it is never a local tool.
+        self.assertEqual(first["tools"][-1], {"type": "web_search"})
+        self.assertEqual(first["tools"][0]["type"], "namespace")
+        # The search calls are replayed as they came back (null fields are always dropped).
+        reasoning = {key: value for key, value in REASONING.items() if value is not None}
+        self.assertEqual(second["input"][1:4], [reasoning, search_call, failed_call])
+
+    def test_search_is_off_unless_asked(self):
+        network = self.network(completed(message("Hi")))
+        self.provider().ask("", "Hello")
+        self.assertNotIn({"type": "web_search"}, self.bodies(network)[0]["tools"])
+
     def test_refreshed_token_is_used_for_the_next_request(self):
         network = self.network(completed(message("One")), completed(message("Two")))
         provider = self.provider()
@@ -293,6 +326,14 @@ class OpenAIAPITests(unittest.TestCase):
         self.assertNotIn("previous_response_id", body)
         result = second.json()["input"][-1]
         self.assertEqual(json.loads(result["output"])[0]["stdout"], "/repo")
+
+    def test_web_search_is_offered_after_the_shell_function(self):
+        network = Network(completed({"type": "web_search_call", "id": "ws_1", "status": "completed"},
+                                    message("Found it"))).install(self)
+        answer = self.provider().ask("Rules", "Search", web_search=True)
+        self.assertEqual((answer.text, answer.search.searches, answer.search.sources), ("Found it", 1, []))
+        tools = network.seen[0].json()["tools"]
+        self.assertEqual([tool.get("name", tool["type"]) for tool in tools], ["shell", "web_search"])
 
     def test_model_override_and_namespaced_calls_are_rejected(self):
         network = Network(completed(shell_call(namespace="veyra"))).install(self)

@@ -49,6 +49,11 @@
           <button type="button" data-provider="openai" data-message="Use the OpenAI API.">OpenAI API<small>Billed to your OpenAI key</small></button>
           <button type="button" data-provider="anthropic" data-message="Use the Anthropic API.">Anthropic API<small>Billed to your Anthropic key</small></button>
         </section>
+        <section class="menu-section" aria-labelledby="settings-search">
+          <h3 id="settings-search">Web search</h3>
+          <p>When a question needs current information, the service searches the web itself and lists its sources under the reply. The OpenAI and Anthropic APIs bill each search.</p>
+          <button id="web-search" type="button" role="switch" aria-checked="true" data-message="/search off">Search the web<small>On for every service</small></button>
+        </section>
         <section class="menu-section" aria-labelledby="settings-access">
           <h3 id="settings-access">Keys and access</h3>
           <button type="button" data-api-keys>API keys<small>Save OpenAI or Anthropic keys on this computer</small></button>

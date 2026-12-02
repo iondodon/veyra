@@ -14,14 +14,17 @@ class FakeProvider:
         self.name, self.model = name, model
         self.replies = replies
         self.asked, self.reported = [], []
+        self.searching = []      # the web_search flag of each request, in order
         self.forgotten = 0
 
-    def ask(self, instructions, text):
+    def ask(self, instructions, text, *, web_search=False):
         self.asked.append(text)
+        self.searching.append(web_search)
         return self.next_reply()
 
-    def report(self, instructions, results):
+    def report(self, instructions, results, *, web_search=False):
         self.reported.append(results)
+        self.searching.append(web_search)
         return self.next_reply()
 
     def forget(self):

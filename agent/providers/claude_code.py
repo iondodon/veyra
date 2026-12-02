@@ -1,8 +1,9 @@
 """The Claude subscription, through the official Claude Code client.
 
-Claude Code owns sign-in and token refresh, in its own config directory. Its tools,
-customizations and MCP servers are off: it proposes commands as structured data, and Veyra's
-approval loop is the only thing that runs them. API billing is never used.
+Claude Code owns sign-in and token refresh, in its own config directory. Its customizations and
+MCP servers are off, and so are its tools, except WebSearch when web search is on: that search runs
+at Anthropic under the subscription. It proposes commands as structured data, and Veyra's approval
+loop is the only thing that runs them. API billing is never used.
 """
 
 import json
@@ -20,7 +21,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 import uuid
 
-from . import Call, Conversation, ProviderError, Turn
+from . import Call, Conversation, ProviderError, Turn, web_search
 
 DEFAULT_MODEL = "sonnet"
 LOGIN_HELP = "Choose Continue with Claude to sign in with your Claude subscription."
@@ -33,6 +34,13 @@ MANUAL_LINK_GRACE_SECONDS = 15
 POLL_SECONDS = 0.25
 MAX_COMMANDS = 32
 MAX_COMMAND_LENGTH = 20000
+# Each search and the final structured reply take a step of Claude Code's loop, and searches take time.
+STEPS = {False: 3, True: 10}                     # by whether web search is on
+TIMEOUT_SECONDS = {False: 180, True: 600}
+TIMED_OUT = ("Claude didn't finish within {minutes} minutes, so Veyra stopped the request. Try again, "
+             "or ask for a smaller step. API billing was not used.")
+OUT_OF_STEPS = ("Claude used all {steps} of its steps before finishing its reply, so Veyra stopped the "
+                "request. Try a narrower question or a smaller step. API billing was not used.")
 
 # Never pass API keys, OAuth token overrides, custom endpoints, cloud billing switches or
 # settings helpers into the subscription client.
@@ -53,11 +61,15 @@ REPLY_SCHEMA = {
 }
 SYSTEM_SUFFIX = (
     "\n\nReturn the response as structured data: text is your reply; commands is a list "
-    "of proposed shell commands, or an empty list. You have no direct tools. "
+    "of proposed shell commands, or an empty list. {tools} "
     "Veyra executes commands only after the user approves, then supplies their results "
     "in the next turn. Never claim commands were executed before receiving their results. "
     "The JSON conversation supplied on stdin contains earlier turns and the latest user turn."
 )
+TOOLS_NOTE = {
+    False: "You have no direct tools, and web search is off.",
+    True: "Your only direct tool is WebSearch, the web search tool, which needs no approval.",
+}
 
 
 def sign_in_callback(url):
@@ -285,22 +297,29 @@ class ClaudeSubscription(Conversation):
             for call, outputs in zip(calls, results)
         ]}]
 
-    def _send(self, instructions, history):
+    def _send(self, instructions, history, search):
         self.client.require_signed_in()
-        args = ["--restricted", "--print", "--output-format", "json",
-                "--json-schema", json.dumps(REPLY_SCHEMA), "--tools", "", "--strict-mcp-config",
-                "--mcp-config", '{"mcpServers":{}}', "--permission-mode", "dontAsk",
-                "--no-session-persistence", "--max-turns", "3", "--model", self._requested,
-                "--system-prompt", instructions + SYSTEM_SUFFIX]
+        steps, timeout = STEPS[bool(search)], TIMEOUT_SECONDS[bool(search)]
+        args = ["--restricted", "--print", "--output-format", "stream-json", "--verbose",
+                "--json-schema", json.dumps(REPLY_SCHEMA), "--tools", "WebSearch" if search else "",
+                *(["--allowedTools", "WebSearch"] if search else []),
+                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--permission-mode", "dontAsk",
+                "--no-session-persistence", "--max-turns", str(steps), "--model", self._requested,
+                "--system-prompt", instructions + SYSTEM_SUFFIX.format(tools=TOOLS_NOTE[bool(search)])]
         try:
-            result = self.client.run(args, timeout=180,
+            result = self.client.run(args, timeout=timeout,
                                      stdin_text=json.dumps({"conversation": history}, ensure_ascii=False))
         except subprocess.TimeoutExpired:
-            raise ProviderError("Claude took too long to respond. Try again.") from None
+            raise ProviderError(TIMED_OUT.format(minutes=timeout // 60)) from None
         except OSError:
             raise ProviderError("Claude Code couldn't start. Install or update it, then try again.") from None
         try:
-            payload = json.loads(result.stdout)
+            events = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+            if not all(isinstance(event, dict) for event in events):
+                raise ValueError()
+            payload = next(event for event in reversed(events) if event.get("type") == "result")
+            if payload.get("subtype") == "error_max_turns":
+                raise ProviderError(OUT_OF_STEPS.format(steps=steps))
             if result.returncode != 0 or payload.get("is_error"):
                 raise ValueError()
             reply = payload["structured_output"]
@@ -309,13 +328,16 @@ class ClaudeSubscription(Conversation):
                     or any(not isinstance(command, str) or not command.strip() or len(command) > MAX_COMMAND_LENGTH
                            for command in commands)):
                 raise ValueError()
-        except (ValueError, KeyError, TypeError, AttributeError):
+        except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
             raise ProviderError(REQUEST_FAILED) from None
+        # The model an alias resolved to. A search may add a second model to the usage, so prefer
+        # the one named like the request.
         usage = payload.get("modelUsage")
-        if isinstance(usage, dict) and len(usage) == 1:
-            resolved = next(iter(usage))
-            if isinstance(resolved, str) and resolved:
-                self.model = resolved
+        names = [name for name in usage if isinstance(name, str) and name] if isinstance(usage, dict) else []
+        matching = [name for name in names if self._requested in name]
+        if len(matching) == 1 or len(names) == 1:
+            self.model = (matching or names)[0]
         call_id = uuid.uuid4().hex if commands else None
         items = [{"role": "assistant", "content": {"text": text, "commands": commands, "call_id": call_id}}]
-        return Turn(items, text, [Call(call_id, commands)] if commands else [])
+        return Turn(items, text, [Call(call_id, commands)] if commands else [],
+                    search=web_search.claude_code(events))

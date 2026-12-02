@@ -81,6 +81,14 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 .message.system{margin-bottom:22px}
 .message.system::before{left:-38px;top:10px;width:14px;height:3px;border-radius:2px;background:var(--moss);box-shadow:0 0 0 4px var(--fog)}
 .message.system .body{font-size:14px;line-height:1.55;color:var(--moss)}
+/* What a web search found sits under the reply, in the interface voice. */
+.message .sources{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font:14px/1.5 var(--sans);color:var(--moss)}
+.message .sources p{margin:0 0 6px}
+.message .sources ul{display:grid;gap:5px;margin:0;padding:0;list-style:none}
+.message .sources li{min-width:0;overflow-wrap:anywhere}
+.message .sources a{color:var(--jade-ink);font-weight:500}
+.message .sources .host{margin-left:8px;font-size:13px}
+.message .sources .failed{margin:8px 0 0;color:var(--rust)}
 /* Commands and their output. */
 .message.tool{margin-bottom:10px}
 .message.tool+.message:not(.tool){margin-top:24px}
@@ -170,6 +178,10 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 .menu [data-provider]::before{content:"";position:absolute;left:12px;top:14px;width:18px;height:18px;border:2px solid var(--control);border-radius:50%;background:var(--paper)}
 .menu [data-provider].active{background:var(--jade-wash)}
 .menu [data-provider].active::before{border-color:var(--jade-ink);background:radial-gradient(circle,var(--jade-ink) 0 4.5px,var(--paper) 5px)}
+/* A switch: the track on the right shows the setting, jade when on. */
+.menu [role=switch]{position:relative;padding-right:68px}
+.menu [role=switch]::after{content:"";position:absolute;right:12px;top:50%;width:40px;height:24px;margin-top:-12px;border-radius:12px;background:radial-gradient(circle at 12px 50%,var(--paper) 0 8px,transparent 8.5px),var(--control)}
+.menu [role=switch][aria-checked=true]::after{background:radial-gradient(circle at 28px 50%,var(--paper) 0 8px,transparent 8.5px),var(--jade-ink)}
 .menu button.danger{color:var(--rust)}
 .menu button.danger:hover:not(:disabled){background:var(--rust-wash)}
 

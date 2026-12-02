@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import App
 from providers import CommandResult, Reply
+from providers.web_search import Search
 from server import WebServer, load_pages
 from support import World, wait_for
 
@@ -102,7 +103,8 @@ class Chat(WebTest):
 
     def test_initial_status_has_no_service(self):
         status = self.events()["status"]
-        self.assertEqual(status["service"], {"provider": None, "model": None, "connected": False, "sign_in_url": None})
+        self.assertEqual(status["service"], {"provider": None, "model": None, "connected": False, "sign_in_url": None,
+                                             "web_search": True})
         self.assertTrue(status["ready"])
         self.assertTrue(status["local_client"])
 
@@ -139,6 +141,18 @@ class Chat(WebTest):
         self.assertNotIn("sk-test-openai", json.dumps(self.events()))
         self.say("approve", approval["approval_id"])
         self.assertEqual(self.ran, ["echo sk-test-openai-123"])
+
+    def test_search_sources_reach_the_log_without_keys(self):
+        self.app.vault.save_api_key("openai", "sk-test-openai-123")
+        self.say("Use the OpenAI API.")
+        found = Search(searches=1, sources=[{"title": "Leak sk-test-openai-123",
+                                             "url": "https://docs.example/?k=sk-test-openai-123"}])
+        self.world.replies[:] = [Reply("Found it.", [], found)]
+        self.say("Search")
+        reply = self.events()["events"][-1]
+        self.assertEqual(reply["search"], {"searches": 1, "failures": 0, "sources": [
+            {"title": "Leak [API key hidden]", "url": "https://docs.example/?k=[API key hidden]"}]})
+        self.assertNotIn("sk-test-openai", json.dumps(self.events()))
 
     def test_approvals_must_match_the_pending_request(self):
         self.app.vault.save_api_key("openai", "sk-test-openai-123")

@@ -75,6 +75,8 @@ class App:
                 return self.vault.redact(value)
             if isinstance(value, list):
                 return [hide(item) for item in value]
+            if isinstance(value, dict):
+                return {name: hide(item) for name, item in value.items()}
             return value
         self.store.append({"role": role, "kind": kind, "text": hide(str(text)),
                            **{name: hide(value) for name, value in fields.items()}})

@@ -85,6 +85,57 @@ class AnthropicAPITests(unittest.TestCase):
         self.assertIs(tool["input_schema"]["additionalProperties"], False)
         self.assertEqual(tool["input_schema"]["properties"]["commands"]["items"], {"type": "string"})
 
+    def test_web_search_resumes_paused_turns_and_reports_its_sources(self):
+        search = {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "python"}}
+        results = {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": [
+            {"type": "web_search_result", "url": "https://docs.example/a", "title": "Docs A", "encrypted_content": "e1"},
+            {"type": "web_search_result", "url": "https://news.example/b", "title": "News B", "encrypted_content": "e2"}]}
+        cited = {"type": "text", "text": "Python 3.14 is current.", "citations": [
+            {"type": "web_search_result_location", "url": "https://news.example/b", "title": "News B",
+             "cited_text": "3.14", "encrypted_index": "i"}]}
+        network = Network(
+            message(search, results, text("Searching. "), stop_reason="pause_turn"),
+            message(cited, tool_use(["python3 --version"]), stop_reason="tool_use", message_id="msg_2"),
+            message(text("Matches."), message_id="msg_3"),
+        ).install(self)
+        provider = self.provider()
+        answer = provider.ask("", "Latest Python?", web_search=True)
+        self.assertEqual((answer.text, answer.commands), ("Searching. Python 3.14 is current.", ["python3 --version"]))
+        self.assertEqual((answer.search.searches, answer.search.failures), (1, 0))
+        # The cited page comes first, then the rest of what the search returned.
+        self.assertEqual([source["url"] for source in answer.search.sources],
+                         ["https://news.example/b", "https://docs.example/a"])
+        self.assertEqual(provider.report("", [ran("python3 --version")], web_search=True).text, "Matches.")
+        first, resumed, reported = (seen.json() for seen in network.seen)
+        self.assertEqual(first["tools"][1], {"type": "web_search_20260209", "name": "web_search", "max_uses": 5})
+        # Resuming sends the paused turn back as it came, with no extra user message.
+        self.assertEqual(resumed["messages"], [{"role": "user", "content": "Latest Python?"},
+                                               {"role": "assistant", "content": [search, results, text("Searching. ")]}])
+        # The history keeps the whole turn as one assistant message, followed by the command results.
+        self.assertEqual([m["role"] for m in reported["messages"]], ["user", "assistant", "user"])
+        self.assertEqual(reported["messages"][1]["content"],
+                         [search, results, text("Searching. "), cited, tool_use(["python3 --version"])])
+
+    def test_search_version_follows_the_model_and_search_is_off_unless_asked(self):
+        network = Network(message(text("a")), message(text("b"))).install(self)
+        self.provider({"ANTHROPIC_MODEL": "claude-haiku-4-5"}).ask("", "hi", web_search=True)
+        self.provider().ask("", "hi")
+        older, plain = (seen.json()["tools"] for seen in network.seen)
+        self.assertEqual(older[1]["type"], "web_search_20250305")
+        self.assertEqual([tool["name"] for tool in plain], ["shell"])
+
+    def test_failed_searches_and_endless_pauses_are_reported(self):
+        failed = {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1",
+                  "content": {"type": "web_search_tool_result_error", "error_code": "unavailable"}}
+        Network(message(failed, text("Search is unavailable right now."))).install(self)
+        answer = self.provider().ask("", "news?", web_search=True)
+        self.assertEqual((answer.search.searches, answer.search.failures, answer.search.sources), (0, 1, []))
+        Network(*[message(text("."), stop_reason="pause_turn")] * 5).install(self)
+        provider = self.provider()
+        with self.assertRaisesRegex(ProviderError, "ran too long"):
+            provider.ask("", "news?", web_search=True)
+        self.assertEqual(provider._history, [])
+
     def test_parallel_tool_calls_get_results_in_one_turn(self):
         network = Network(
             message(tool_use(["ls"], "tu_1"), tool_use(["id", "pwd"], "tu_2"), stop_reason="tool_use"),

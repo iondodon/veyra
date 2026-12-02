@@ -1,5 +1,10 @@
 {
-  "summary": "Veyra has been rebuilt from scratch: same features and look, simpler code, and a fresh start for its saved data.",
-  "instructions": "Because this version starts with fresh storage, set Veyra up again once: open Settings and choose your service (a subscription signs in again on this computer, and API keys go in Settings → API keys), then change the network password if other devices use Veyra; it is veyra / veyra again. Earlier chats are not carried over. Everything else works as before: Veyra asks before running commands, shows each new version in a band like this one, and the recovery page at 127.0.0.1:3001 can retry, discard uncommitted changes or return to the last working version. The four services no longer need the openai, anthropic or requests packages, the network password is stored as a hash, and ARCHITECTURE.md explains how the parts fit together. All tests pass.",
-  "links": [{"label": "Chat", "path": "/"}]
+  "summary": "Veyra can now search the web through your service's own web search, for the ChatGPT and Claude subscriptions and the OpenAI and Anthropic APIs. It is on by default.",
+  "instructions": "Ask about something current, for example \"What is the latest Python release?\". The service decides when to search; the reply lists its sources underneath, or says if a search failed. Searches run at the service, so they need no approval; shell commands still do. The OpenAI and Anthropic APIs bill each search; the subscriptions use your plan. To turn search off, open Settings → Web search or send /search off; /search on turns it back on and /search shows the setting. Changing it starts a new model conversation; earlier messages stay in the chat.",
+  "links": [
+    {
+      "label": "Chat",
+      "path": "/"
+    }
+  ]
 }

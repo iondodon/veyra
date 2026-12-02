@@ -2,12 +2,15 @@
 
     context = Context(env=os.environ, vault=vault, claude_dir=state / "secrets/claude")
     provider = create("claude", context)
-    reply = provider.ask(instructions, "Hello")            # Reply(text="…", commands=["ls"])
-    reply = provider.report(instructions, [CommandResult(...)])
+    reply = provider.ask(instructions, "Hello", web_search=True)  # Reply(text="…", commands=["ls"])
+    reply = provider.report(instructions, [CommandResult(...)], web_search=True)
     provider.forget()
 
 There is no default service: a service is used only when it is named. Subscriptions never fall
 back to API billing, and API keys never imply a choice.
+
+``web_search`` offers the service's own hosted web search for that request. The service runs the
+search itself; Veyra never runs a search tool locally. ``reply.search`` says what it did.
 """
 
 from dataclasses import dataclass
@@ -16,6 +19,8 @@ import re
 from typing import Mapping
 
 from vault import Vault, VaultError
+
+from .web_search import Search
 
 NAMES = ("chatgpt", "claude", "openai", "anthropic")
 LABELS = {"chatgpt": "ChatGPT subscription", "claude": "Claude subscription",
@@ -45,6 +50,7 @@ class ProviderError(RuntimeError):
 class Reply:
     text: str
     commands: list[str]      # shell commands proposed for the owner's approval; [] if none
+    search: Search | None = None  # what the service's web search did; None when it didn't search
 
 
 @dataclass
@@ -124,6 +130,7 @@ class Turn:
     text: str
     calls: list[Call]
     keep: bool = True        # False: the request is dropped from the history (the model declined it)
+    search: Search | None = None
 
 
 class Conversation:
@@ -134,7 +141,11 @@ class Conversation:
     tool call without its result.
 
     Subclasses provide ``_user_turns(text)``, ``_result_turns(calls, results)`` and
-    ``_send(instructions, history) -> Turn``.
+    ``_send(instructions, history, web_search) -> Turn``.
+
+    Changing ``web_search`` changes the tools the model is offered. Start a new conversation
+    (``forget``) when it changes: a history with hosted search calls in it may not be accepted
+    without the search tool.
     """
 
     name: str
@@ -144,11 +155,11 @@ class Conversation:
         self._history = []
         self._waiting = None     # (reply items, calls) whose results haven't been reported
 
-    def ask(self, instructions, text):
+    def ask(self, instructions, text, *, web_search=False):
         self._waiting = None
-        return self._exchange(instructions, self._user_turns(text))
+        return self._exchange(instructions, self._user_turns(text), web_search)
 
-    def report(self, instructions, results):
+    def report(self, instructions, results, *, web_search=False):
         """Send the results of the previous reply's commands, in the order they were proposed."""
         if self._waiting is None:
             raise ProviderError("There are no proposed commands waiting for results.")
@@ -159,23 +170,24 @@ class Conversation:
         for call in calls:
             grouped.append([result_json(result) for result in results[start:start + len(call.commands)]])
             start += len(call.commands)
-        return self._exchange(instructions, items + self._result_turns(calls, grouped))
+        return self._exchange(instructions, items + self._result_turns(calls, grouped), web_search)
 
     def forget(self):
         self._history, self._waiting = [], None
 
-    def _exchange(self, instructions, turns):
-        turn = self._send(instructions, self._history + turns)
+    def _exchange(self, instructions, turns, web_search):
+        turn = self._send(instructions, self._history + turns, web_search)
+        search = turn.search if turn.search and turn.search.event() else None
         if not turn.keep:
             self._waiting = None
-            return Reply(turn.text, [])
+            return Reply(turn.text, [], search)
         self._history = self._history + turns
         if turn.calls:
             self._waiting = (turn.items, turn.calls)
         else:
             self._history += turn.items
             self._waiting = None
-        return Reply(turn.text, [command for call in turn.calls for command in call.commands])
+        return Reply(turn.text, [command for call in turn.calls for command in call.commands], search)
 
 
 def result_json(result):

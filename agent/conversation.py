@@ -38,6 +38,14 @@ SETUP_HELP = (
 )
 
 
+SEARCH_SETTING = "web_search"   # saved as true or false; on when never set
+SEARCH_ON = ("Web search is on. When a question needs current information, the service searches the web "
+             "itself, without asking first, and the reply lists its sources. Searches send your question's "
+             "topic to the service, and the OpenAI and Anthropic APIs bill each search.")
+SEARCH_OFF = "Web search is off. Turn it back on in Settings or with /search on."
+SEARCH_HELP = "Use /search on or /search off to change web search, or /search to check it."
+
+
 @dataclass
 class Approval:
     commands: list
@@ -71,6 +79,8 @@ class Conversation:
         self.api_key = None                 # the key an API provider was built with
         self.pending = None                 # Approval waiting for the owner
         self.sign_ins = {}                  # service -> SignIn
+        # Offer the service's own web search: on unless the owner turned it off.
+        self.searching = settings.setting(SEARCH_SETTING, True) is not False
         self.status = {}
         self.changed()
 
@@ -83,6 +93,7 @@ class Conversation:
             "provider": self.choice, "model": self.provider.model if self.provider else None,
             "connected": self.provider is not None, "sign_in_url": sign_in.url if sign_in else None,
             "approval_id": self.pending.id if self.pending else None,
+            "web_search": self.web_search(),
         }
 
     def describe(self):
@@ -125,6 +136,9 @@ class Conversation:
     def respond(self, text, approval_id):
         if self.vault.contains_secret(text):
             return self.request_key()
+        words = text.lower().split()
+        if words[:1] == ["/search"]:
+            return self.search_setting(words[1:])
         action, service = parse_intent(text)
         if action in ("approve", "deny"):
             return self.answer(action == "approve", approval_id)
@@ -138,7 +152,8 @@ class Conversation:
         if action == "keys":
             return self.request_key(service)
         if action == "status":
-            return self.post(self.describe())
+            searching = "" if self.provider is None else " Web search is on." if self.web_search() else " Web search is off."
+            return self.post(self.describe() + searching)
         if action == "use":
             return self.use(service)
         if action == "intro":
@@ -173,7 +188,7 @@ class Conversation:
             return self.post(self.describe(), kind="setup")
         if self.provider.name in API_KEY_NAMES and self.vault.api_key(self.provider.name) != self.api_key:
             self.connect(self.provider.name)  # The owner saved a new key.
-        self.show(self.provider.ask(self.instructions, text))
+        self.show(self.provider.ask(self.instructions, text, web_search=self.web_search()))
 
     def answer(self, approved, approval_id):
         if not self.pending or approval_id != self.pending.id:
@@ -190,7 +205,7 @@ class Conversation:
             result.stdout, result.stderr = self.vault.redact(result.stdout), self.vault.redact(result.stderr)
             results.append(result)
             self.post(commands.describe(result), role="tool", kind="output")
-        self.show(self.provider.report(self.instructions, results))
+        self.show(self.provider.report(self.instructions, results, web_search=self.web_search()))
 
     def show(self, reply):
         if self.provider.model != self.shown_model:
@@ -198,15 +213,41 @@ class Conversation:
             self.shown_model = self.provider.model
             self.changed()
             self.post(self.describe())
-        if reply.text:
-            self.post(reply.text)
+        search = reply.search.event() if reply.search else None
+        text = reply.text or ("" if reply.commands else "(No text response.)")
+        if text or search:
+            # What the service searched travels with the reply, so the page lists it underneath.
+            self.post(text, **({"search": search} if search else {}))
         if reply.commands:
             self.pending = Approval(list(reply.commands))
             self.changed()
             self.post("Veyra wants to run these commands:\n\n" + "\n".join("$ " + c for c in reply.commands),
                       kind="approval", approval_id=self.pending.id, commands=self.pending.commands)
-        elif not reply.text:
-            self.post("(No text response.)")
+
+    # Web search --------------------------------------------------------------------------
+
+    def web_search(self):
+        return self.searching
+
+    def search_setting(self, words):
+        """/search shows the setting; /search on and /search off change it."""
+        if words not in ([], ["on"], ["off"]):
+            return self.post(SEARCH_HELP)
+        wanted = self.searching if not words else words == ["on"]
+        if wanted == self.searching:
+            return self.post(SEARCH_ON if wanted else SEARCH_OFF)
+        if self.pending:
+            return self.post("Answer the pending command request first, then change web search.")
+        self.settings.set_setting(SEARCH_SETTING, wanted)
+        self.searching = wanted
+        self.changed()
+        message = SEARCH_ON if wanted else SEARCH_OFF
+        if self.provider is not None:
+            # The model is offered different tools from now on, so its conversation starts over.
+            self.provider.forget()
+            message += (" The model starts a new conversation with your next message. "
+                        "Earlier messages stay in this chat, but the model won't see them.")
+        self.post(message)
 
     # Choosing a service ------------------------------------------------------------------
 

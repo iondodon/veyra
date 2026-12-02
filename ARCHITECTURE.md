@@ -71,8 +71,8 @@ from providers import create, signed_in, Context, Reply, CommandResult, Provider
 
 context = Context(env=os.environ, vault=vault, claude_dir=state / "secrets/claude")
 provider = create("claude", context)        # "chatgpt", "claude", "openai" or "anthropic"
-reply = provider.ask(instructions, "Hello")  # Reply(text="…", commands=["ls"])
-reply = provider.report(instructions, [CommandResult(...)])  # results of reply.commands
+reply = provider.ask(instructions, "Hello", web_search=True)  # Reply(text="…", commands=["ls"], search=…)
+reply = provider.report(instructions, [CommandResult(...)], web_search=True)  # results of reply.commands
 provider.forget()                           # drop the conversation's context
 ```
 
@@ -80,10 +80,19 @@ provider.forget()                           # drop the conversation's context
 - `responses.py`: the OpenAI Responses API, used by the ChatGPT plan and the OpenAI API.
 - `anthropic_api.py`: the Anthropic Messages API.
 - `claude_code.py`: the Claude subscription through the official Claude Code client.
+- `web_search.py`: reads each service's own search records into a `Search` (searches, failures, sources).
 - `http.py`: small JSON and server-sent-event helpers over `urllib`.
 
 Each provider keeps its own conversation history and only adds to it after a reply succeeds. Errors
 are `ProviderError`; `sign_in_required=True` means the subscription needs signing in again.
+
+Web search is each service's own: the `web_search` tool of the Responses API, Anthropic's
+`web_search_20260209` (or `web_search_20250305` on older models) with paused turns resumed, and Claude
+Code's built-in WebSearch as its only tool. The service runs the searches; nothing runs locally, so
+searches need no approval. The `web_search` setting (on unless the owner turns it off with `/search off`
+or Settings → Web search) is passed with every request. Changing it calls `forget()`, because a
+history with search calls in it may not replay without the search tool. `reply.search` reaches the
+chat log as the reply's `search` field, which the page lists under the reply.
 
 ## Web API
 

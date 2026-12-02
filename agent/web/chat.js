@@ -46,6 +46,7 @@ function entry(event) {
     if (historyLoaded) article.classList.add("arrived");
   }
   article.append(body);
+  if (role === "assistant" && event.search && typeof event.search === "object") article.append(searchSources(event.search));
   if (event.kind === "update") article.append(releaseLinks(event.links));
   if (event.kind === "approval") article.append(approvalButtons(event.approval_id, commands.length));
   if (event.kind === "setup" || event.kind === "key_request") setupActions(article, event);
@@ -86,6 +87,40 @@ function appendText(target, text) {
     end = match.index + match[0].length;
   }
   target.append(text.slice(end));
+}
+
+function searchSources(search) {
+  // What the service's own web search did for this reply, and the pages behind it.
+  const box = element("div", "sources");
+  const searches = Number(search.searches) || 0;
+  const failures = Number(search.failures) || 0;
+  const pages = [];
+  for (const source of Array.isArray(search.sources) ? search.sources : []) {
+    let url;
+    try { url = new URL(String(source && source.url)); } catch { continue; }
+    if (url.protocol !== "https:" && url.protocol !== "http:") continue;
+    const item = element("li");
+    const link = element("a", "", String(source.title || url.hostname));
+    link.href = url.href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    item.append(link, element("span", "host", url.hostname.replace(/^www\./, "")));
+    pages.push(item);
+  }
+  const summary = pages.length ? "Sources from web search"
+    : searches ? "Searched the web. The service returned no source links." : "";
+  if (summary) box.append(element("p", "", summary));
+  if (pages.length) {
+    const list = element("ul");
+    list.append(...pages);
+    box.append(list);
+  }
+  if (failures) {
+    box.append(element("p", "failed", searches
+      ? "Some searches failed, so parts of this reply may not be current."
+      : "Web search failed, so this reply isn’t based on current sources."));
+  }
+  return box;
 }
 
 function releaseLinks(links) {
@@ -253,6 +288,11 @@ function refresh() {
     button.disabled = !open;
   });
   $$("[data-signin-help]").forEach(help => { help.hidden = !waiting; });
+  const searching = service.web_search !== false;
+  const searchSwitch = $("#web-search");
+  searchSwitch.setAttribute("aria-checked", String(searching));
+  searchSwitch.dataset.message = searching ? "/search off" : "/search on";
+  searchSwitch.querySelector("small").textContent = searching ? "On for every service" : "Off";
 }
 
 // Talking to the server -----------------------------------------------------------------
