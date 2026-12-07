@@ -78,6 +78,11 @@ bottom sheet on phones).
   "Finish sign-in" button. A problem appears under the row in rust, in plain words, and clears as the
   owner types. Only the newest box shows while that sign-in waits for its code. The code never enters
   the log. ChatGPT, whose link finishes only on the computer running Veyra, has no box.
+- **Waiting is never blank.** Until a sign-in's link exists (the official client may be downloading
+  for a minute or two), its Continue button stands dimmed in place with a moss line under it saying
+  what Veyra is doing: "Downloading Claude Code: 48 of 112 MB", "Starting Claude sign-in…". The
+  numbers use tabular figures so they don't jitter. The changing count is the only sign of life: no
+  spinner, per the motion rule below.
 - **Sources** sit under the reply that used them: the pages as jade-ink links with their host, then,
   for replies grounded in Google Search, a row of 6px chips with the suggested searches, led by
   "Google Search suggestions". Google's terms require the row; keep it plain and keep each chip a link

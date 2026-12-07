@@ -67,13 +67,15 @@ class SignIn:
 
     ``code_shown_by`` is set when its link works on any device and the sign-in ends with a code
     that service's page shows (Claude, or Google for Gemini), which the owner pastes back. Otherwise
-    the link only finishes in a browser on the computer running Veyra (ChatGPT).
+    the link only finishes in a browser on the computer running Veyra (ChatGPT). Until that link
+    exists, ``step`` says what Veyra is doing, such as downloading the official client.
     """
     service: str
     open_browser: bool
     account: object = None
     code_shown_by: str | None = None
     url: str | None = None
+    step: str | None = None
     cancelled: threading.Event = field(default_factory=threading.Event)
 
     def instructions(self):
@@ -337,10 +339,12 @@ class Conversation:
             else:
                 self.post(f"{NAMES[service]} sign-in is being prepared on the computer running Veyra.")
             return
+        missing = getattr(account, "missing_client", lambda: None)()
         attempt = self.sign_ins[service] = SignIn(service, open_browser, account,
                                                   getattr(account, "code_shown_by", None))
+        if attempt.code_shown_by:
+            attempt.step = f"Downloading {missing}…" if missing else f"Preparing {NAMES[service]} sign-in…"
         self.changed()
-        missing = getattr(account, "missing_client", lambda: None)()
         download = (f" First Veyra downloads {missing}, the official {NAMES[service]} client, so the link "
                     "takes a minute or two to appear." if missing else "")
         if attempt.code_shown_by:
@@ -366,8 +370,17 @@ class Conversation:
         self.post(f"Finishing {NAMES[waiting[0].service]} sign-in…", role="system", kind="notice")
 
     def finish_sign_in(self, account, attempt):
+        def link(url):
+            self.sign_in_link(attempt, url)
+
+        def step(text):
+            attempt.step = text  # Read live by sign_in_step(): no lock, so a download never waits.
+
         try:
-            account.login(lambda url: self.sign_in_link(attempt, url), attempt.cancelled)
+            if attempt.code_shown_by:
+                account.login(link, attempt.cancelled, on_step=step)
+            else:
+                account.login(link, attempt.cancelled)
         except ProviderError as error:
             with self.lock:
                 if self.end_sign_in(attempt):
@@ -388,11 +401,22 @@ class Conversation:
         with self.lock:
             if attempt.cancelled.is_set() or self.sign_ins.get(attempt.service) is not attempt:
                 return
-            attempt.url = url
+            attempt.url, attempt.step = url, None
             self.changed()
             # A link that works anywhere is shown in the page instead: the owner may be on a phone.
             if attempt.open_browser and self.choice == attempt.service and not attempt.code_shown_by:
                 self.open_link(attempt.service, url)
+
+    def sign_in_step(self):
+        """What the chosen service's sign-in is doing before its link exists, or None.
+
+        Read live rather than published with the status: a download changes it many times a
+        second, and the sign-in thread mustn't wait for the lock a long reply may hold.
+        """
+        attempt = self.sign_ins.get(self.choice)
+        if attempt is None or attempt.url or attempt.cancelled.is_set():
+            return None
+        return attempt.step
 
     def end_sign_in(self, attempt):
         """Forget a finished sign-in. False if it was cancelled, so its outcome is ignored."""

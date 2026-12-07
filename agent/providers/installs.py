@@ -195,9 +195,11 @@ def current(client, tools_dir):
     return None
 
 
-def ensure(client, tools_dir, *, update=False, cancelled=None):
+def ensure(client, tools_dir, *, update=False, cancelled=None, progress=None):
     """The client's binary, downloading it first if there is none. With ``update``, also install
     a newer release when there is one. Setting ``cancelled`` stops a download within a moment.
+    ``progress`` receives a short sentence for the owner as a download goes on, many times a
+    second ("Downloading Claude Code: 48 of 112 MB").
 
     Raises ProviderError with a sentence for the chat.
     """
@@ -212,7 +214,7 @@ def ensure(client, tools_dir, *, update=False, cancelled=None):
                 release = client.release(detect_platform())
                 if installed and installed.parent.name == release.version:
                     return installed
-                return _install(client, Path(tools_dir), release)
+                return _install(client, Path(tools_dir), release, progress or (lambda _text: None))
         except Cancelled:
             raise ProviderError(f"Veyra stopped downloading {client.label}.") from None
         except (InstallError, http.Unreachable) as error:
@@ -244,7 +246,7 @@ def _stoppable(cancelled):
         done.set()
 
 
-def _install(client, tools_dir, release):
+def _install(client, tools_dir, release, report):
     folder = tools_dir / client.name
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     needed = (release.size or 0) + (release.unpacked[0] if release.unpacked else 0) + SPARE_BYTES
@@ -254,7 +256,13 @@ def _install(client, tools_dir, release):
     work.mkdir(mode=0o700)
     try:
         download = work / "download"
-        _download(release, download)
+
+        def received(done, total):
+            amount = f"{_megabytes(done)} of {_megabytes(total)} MB" if total else f"{_megabytes(done)} MB"
+            report(f"Downloading {client.label}: {amount}")
+
+        _download(release, download, received)
+        report(f"Checking {client.label}…")
         staged = work / release.version
         staged.mkdir(mode=0o755)
         _unpack(release, download, staged / client.binary)
@@ -279,13 +287,21 @@ def _install(client, tools_dir, release):
     return folder / release.version / client.binary
 
 
-def _download(release, path):
+def _megabytes(count):
+    return f"{count / 1_000_000:.0f}"
+
+
+def _download(release, path, received):
+    """Stream the release to ``path``, checking it; ``received(done, total)`` follows along,
+    with ``total`` None when neither the manifest nor the server states the size."""
     response = http.request("GET", release.url, headers={"Accept": "*/*"}, timeout=60, retries=2)
     if not response.ok:
         response.close()
         raise InstallError(f"The download answered with HTTP {response.status}.")
     limit = release.size or MAX_DOWNLOAD
+    stated = release.size or _content_length(response)
     digest, total = hashlib.new(release.algorithm), 0
+    received(0, stated)
     with open(path, "wb") as out:
         for chunk in response.chunks(CHUNK):
             total += len(chunk)
@@ -293,10 +309,16 @@ def _download(release, path):
                 raise InstallError("The download was larger than the release manifest says.")
             digest.update(chunk)
             out.write(chunk)
+            received(total, stated and max(stated, total))
     if release.size is not None and total != release.size:
         raise InstallError("The download was incomplete.")
     if not hmac.compare_digest(digest.hexdigest(), release.digest):
         raise InstallError("The download didn't match the publisher's checksum, so it was discarded.")
+
+
+def _content_length(response):
+    value = response.headers.get("content-length", "")
+    return int(value) if value.isdigit() and 0 < int(value) <= MAX_DOWNLOAD else None
 
 
 def _unpack(release, source, target):

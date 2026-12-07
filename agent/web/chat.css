@@ -129,7 +129,9 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 .setup-actions{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin-top:16px}
 .setup-actions a,.setup-actions button{display:inline-flex;align-items:center;min-height:40px;padding:8px 14px;border:1px solid var(--control);border-radius:10px;background:transparent;color:var(--evergreen);font:600 14px var(--sans);text-decoration:none}
 .setup-actions a:hover,.setup-actions button:hover:not(:disabled){background:var(--fog-2)}
-.setup-actions [data-signin-link]{background:var(--evergreen);border-color:var(--evergreen);color:var(--paper)}
+.setup-actions [data-signin-link],.setup-actions [data-signin-wait]{background:var(--evergreen);border-color:var(--evergreen);color:var(--paper)}
+/* What Veyra is doing before a sign-in link exists; tabular figures keep a download's count steady. */
+.sign-in-step{margin:10px 0 0;font-size:13.5px;color:var(--moss);font-variant-numeric:tabular-nums}
 .setup-actions button:disabled{opacity:.45}
 .setup-help{margin:10px 0 0;font-size:13.5px;color:var(--moss)}
 /* A sign-in code pasted back from any device: a code, so it is set in mono. */

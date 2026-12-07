@@ -219,17 +219,20 @@ class ClaudeCode:
         """Pass the code Claude's page showed (or the page's address) to the waiting sign-in."""
         self._sign_in.enter(text)
 
-    def login(self, on_url, cancelled, timeout=SIGN_IN_SECONDS):
+    def login(self, on_url, cancelled, timeout=SIGN_IN_SECONDS, on_step=None):
         """Install or update Claude Code, then run `claude auth login`: show its link through
         ``on_url`` and finish with the code ``enter_code`` receives.
 
         Blocks until Claude Code is signed in; raises ProviderError otherwise. Setting
-        ``cancelled`` ends the login and its processes within a second.
+        ``cancelled`` ends the login and its processes within a second. ``on_step`` receives what
+        it's doing before the link exists, as a short sentence for the owner.
         """
+        step = on_step or (lambda _text: None)
         if not self.override and self.tools_dir:
-            installs.ensure(installs.CLAUDE_CODE, self.tools_dir, update=True, cancelled=cancelled)
+            installs.ensure(installs.CLAUDE_CODE, self.tools_dir, update=True, cancelled=cancelled, progress=step)
         if cancelled.is_set():
             raise ProviderError("Claude sign-in cancelled.")
+        step("Starting Claude sign-in…")
         if self.signed_in():
             return  # A saved login that still works: nothing to ask.
         status = self._sign_in.run(

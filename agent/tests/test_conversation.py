@@ -288,8 +288,33 @@ class SubscriptionSignIn(ConversationTest):
         patch = self.world.patch()
         patch.start()
         self.addCleanup(patch.stop)
+        self.world.link_ready.clear()
         self.say("Use my Claude subscription.")
         self.assertIn("First Veyra downloads Claude Code, the official Claude client", self.texts("sign_in")[-1])
+        # Until the link exists, the page shows what Veyra is doing instead of an empty entry.
+        self.assertEqual(self.conversation.sign_in_step(), "Downloading Claude Code…")
+        self.world.link_ready.set()
+        wait_for(lambda: self.conversation.status["sign_in_url"])
+        self.assertIsNone(self.conversation.sign_in_step())
+
+    def test_a_code_sign_in_reports_each_step_until_its_link_exists(self):
+        self.world.link_ready.clear()
+        self.world.steps = ["Downloading Claude Code: 48 of 112 MB", "Starting Claude sign-in…"]
+        self.say("Use my ChatGPT subscription.")
+        self.assertIsNone(self.conversation.sign_in_step(), "ChatGPT's sign-in has no steps to show.")
+        self.say("Use my Claude subscription.")
+        wait_for(lambda: self.conversation.sign_in_step() == "Starting Claude sign-in…")
+        self.assertIsNone(self.conversation.status["sign_in_url"])
+        self.world.steps = []
+        self.say("Use my Gemini subscription.")
+        self.assertEqual(self.conversation.sign_in_step(), "Preparing Gemini sign-in…", "The chosen service's step.")
+        self.say("Use my Claude subscription.")
+        self.assertEqual(self.conversation.sign_in_step(), "Starting Claude sign-in…")
+        self.world.link_ready.set()
+        wait_for(lambda: self.conversation.status["sign_in_url"])
+        self.assertIsNone(self.conversation.sign_in_step())
+        self.say("Log out.")
+        self.assertIsNone(self.conversation.sign_in_step())
 
     def test_a_code_reaches_a_waiting_claude_sign_in_while_another_service_is_chosen(self):
         self.say("Use my Claude subscription.")

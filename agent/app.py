@@ -120,6 +120,7 @@ class App:
 
     def status(self, local):
         service = dict(self.conversation.status)
+        service["sign_in_step"] = self.conversation.sign_in_step()
         approval_id = service.pop("approval_id")
         if not local and not service["code_shown_by"]:
             service["sign_in_url"] = None  # That sign-in's callback only works on Veyra's computer.

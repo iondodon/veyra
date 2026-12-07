@@ -76,9 +76,14 @@ class FakeCodeAccount(FakeAccount):
         self.code_shown_by = {"claude": "Claude", "gemini_plan": "Google"}[service]
         self.waiting = False
 
-    def login(self, on_url, cancelled, timeout=300):
+    def login(self, on_url, cancelled, timeout=300, on_step=None):
         self.waiting = True
         try:
+            for text in self.world.steps:
+                on_step(text)
+            while not self.world.link_ready.wait(0.01):
+                if cancelled.is_set():
+                    raise ProviderError("Sign-in cancelled.")
             super().login(on_url, cancelled, timeout)
         finally:
             self.waiting = False
@@ -102,6 +107,9 @@ class World:
         self.created = []
         self.logins, self.logouts = [], []
         self.codes = []           # every sign-in code pasted, in order
+        self.steps = []           # what a code sign-in reports before its link, as a download would
+        self.link_ready = threading.Event()  # clear it to hold a code sign-in before its link
+        self.link_ready.set()
         self.login_error = None
         self.create_error = None
         self.models = {"chatgpt": "gpt-plan-1", "claude": "sonnet", "gemini_plan": "gemini-plan",

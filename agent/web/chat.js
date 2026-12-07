@@ -208,8 +208,19 @@ function setupActions(article, event) {
 let codeForms = 0;
 function signInActions(article) {
   const actions = element("div", "setup-actions");
-  actions.append(signInLink());
+  // Until the link exists (the official client may still be downloading), its button waits
+  // dimmed in its place, with a line saying what Veyra is doing.
+  const wait = element("button");
+  wait.type = "button";
+  wait.disabled = true;
+  wait.hidden = true;
+  wait.dataset.signinWait = "";
+  actions.append(signInLink(), wait);
   article.append(actions);
+  const step = element("p", "sign-in-step");
+  step.dataset.signinStep = "";
+  step.hidden = true;
+  article.append(step);
   const form = element("form", "code-form");
   form.dataset.codeForm = "";
   form.hidden = true;
@@ -369,6 +380,19 @@ function refresh() {
     help.textContent = byCode
       ? "Sign in in any browser, on any device. " + service.code_shown_by + " then shows a code to paste here."
       : "Sign-in opens in a browser on the computer running Veyra. Finish signing in there.";
+  });
+  // Only the newest sign-in entry waits, like its code box below.
+  const preparing = byCode && !linkReady;
+  const waits = [...$$("[data-signin-wait]")];
+  waits.forEach((button, index) => {
+    button.hidden = !(preparing && index === waits.length - 1);
+    button.textContent = "Continue with " + (SUBSCRIPTIONS[service.provider] || "sign-in");
+  });
+  const steps = [...$$("[data-signin-step]")];
+  steps.forEach((step, index) => {
+    const shown = preparing && index === steps.length - 1;
+    step.hidden = !shown;
+    if (shown) step.textContent = service.sign_in_step || "Preparing sign-in…";
   });
   const forms = [...$$("[data-code-form]")];
   forms.forEach((form, index) => {

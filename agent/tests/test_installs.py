@@ -86,6 +86,25 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(installs.ensure(CLAUDE_CODE, self.tools), path)
         self.assertEqual(len(network.seen), before)
 
+    def test_a_download_reports_its_progress_for_the_owner(self):
+        Network(routes=self.claude_routes(packed=False)).install(self)
+        steps = []
+        with patch.object(installs, "_zstd", return_value=False), patch.object(installs, "CHUNK", 2000):
+            installs.ensure(CLAUDE_CODE, self.tools, progress=steps.append)
+        self.assertEqual(steps[0], "Downloading Claude Code: 0 of 0 MB")
+        self.assertEqual(len([step for step in steps if step.startswith("Downloading")]), 4, "Once per piece.")
+        self.assertEqual(steps[-1], "Checking Claude Code…")
+        with patch.object(installs, "_megabytes", side_effect=str):
+            steps.clear()
+            Network(routes=self.agy_routes()).install(self)
+            installs.ensure(ANTIGRAVITY, self.tools, progress=steps.append)
+        # The Antigravity manifest states no size; without one from the server, only the count shows.
+        self.assertRegex(steps[-2], r"^Downloading the Antigravity CLI: \d+( of \d+)? MB$")
+        self.assertEqual(steps[-1], "Checking the Antigravity CLI…")
+        steps.clear()
+        installs.ensure(ANTIGRAVITY, self.tools, update=True, progress=steps.append)
+        self.assertEqual(steps, [], "Nothing to report when the copy is current.")
+
     def test_without_zstd_the_plain_binary_is_downloaded(self):
         Network(routes=self.claude_routes(packed=False)).install(self)
         with patch.object(installs, "_zstd", return_value=False):

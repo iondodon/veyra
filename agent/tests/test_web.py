@@ -106,7 +106,8 @@ class Chat(WebTest):
     def test_initial_status_has_no_service(self):
         status = self.events()["status"]
         self.assertEqual(status["service"], {"provider": None, "model": None, "connected": False, "sign_in_url": None,
-                                             "code_shown_by": None, "web_search": True})
+                                             "code_shown_by": None, "web_search": True,
+                                             "sign_in_step": None})
         self.assertTrue(status["ready"])
         self.assertTrue(status["local_client"])
 
@@ -246,9 +247,15 @@ class NetworkAccess(WebTest):
         self.assertIsNone(remote["sign_in_url"])
 
     def test_claude_sign_in_finishes_from_another_device_with_a_pasted_code(self):
-        self.say("Use my Claude subscription.")
-        wait_for(lambda: self.app.conversation.status["sign_in_url"])
         remote = dict(host=NETWORK_HOST, password="veyra")
+        self.world.link_ready.clear()
+        self.world.steps = ["Downloading Claude Code: 48 of 112 MB"]
+        self.say("Use my Claude subscription.")
+        wait_for(lambda: self.events(**remote)["status"]["service"]["sign_in_step"]
+                 == "Downloading Claude Code: 48 of 112 MB")
+        self.world.link_ready.set()
+        wait_for(lambda: self.app.conversation.status["sign_in_url"])
+        self.assertIsNone(self.events(**remote)["status"]["service"]["sign_in_step"])
         service = self.events(**remote)["status"]["service"]
         self.assertEqual((service["sign_in_url"], service["code_shown_by"]), ("https://sign-in.example/claude", "Claude"))
         for body in ({}, {"code": ""}, {"code": 5}, {"code": "x" * 4097}):

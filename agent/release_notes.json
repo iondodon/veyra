@@ -1,6 +1,6 @@
 {
-  "summary": "Veyra can now use your Gemini subscription or the Gemini API, and Claude and Gemini sign-in work from any device, including your phone.",
-  "instructions": "Open Settings and choose Gemini subscription, or say \"Use my Gemini subscription\". The first time, Veyra downloads Google's official Antigravity CLI and checks it, so the link takes a minute or two to appear. Choose Continue with Gemini, sign in with your Google account in any browser, then paste the code Google shows into the sign-in code box in the chat and choose Finish sign-in. Claude works the same way: choose Continue with Claude and paste the code Claude shows; Veyra now downloads and updates Claude Code itself. For the Gemini API, save GEMINI_API_KEY under Settings → API keys on the computer running Veyra, then choose Gemini API. Ask something current, such as today's news: the reply lists its sources, and Gemini replies also show Google Search suggestions.",
+  "summary": "Claude and Gemini sign-in now show what Veyra is doing until the link is ready, including how far the official client's download has got.",
+  "instructions": "Choose Continue with Claude or Continue with Gemini. Until the sign-in link is ready, a dimmed Continue button waits in its place with a line under it, such as \"Downloading Claude Code: 48 of 144 MB\", then \"Starting Claude sign-in…\". The first sign-in downloads the official client and takes about a minute; later ones show the same line briefly, and again during a download whenever a newer client version is out. When the link is ready the button turns dark and the sign-in code box appears.",
   "links": [
     {
       "label": "Chat",

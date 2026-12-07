@@ -232,8 +232,10 @@ class AntigravityTests(unittest.TestCase):
 
     def test_a_saved_login_needs_no_sign_in(self):
         self.write("login.sh", "touch \"$dir/ran\"\n")
-        self.client().login(lambda _url: None, threading.Event(), timeout=5)
+        steps = []
+        self.client().login(lambda _url: None, threading.Event(), timeout=5, on_step=steps.append)
         self.assertFalse((self.fake / "ran").exists())
+        self.assertEqual(steps, ["Starting Gemini sign-in…"])
 
     def test_only_googles_link_for_the_cli_is_shown(self):
         self.assertEqual(google_link(GOOGLE_URL), STATE)

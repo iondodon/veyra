@@ -185,8 +185,9 @@ class ClaudeCodeTests(unittest.TestCase):
         client = ClaudeCode(self.claude_dir, {"PATH": self.env["PATH"], "HOME": str(self.root)}, tools)
         cancelled, order = threading.Event(), []
 
-        def ensure(client_kind, folder, *, update, cancelled):
+        def ensure(client_kind, folder, *, update, cancelled, progress):
             order.append((client_kind.name, folder, update))
+            progress("Downloading Claude Code: 48 of 112 MB")
             installed = folder / "claude-code/2.1.400/claude"
             installed.parent.mkdir(parents=True, exist_ok=True)
             installed.write_text(Path(self.env["VEYRA_CLAUDE_BIN"]).read_text())
@@ -194,9 +195,11 @@ class ClaudeCodeTests(unittest.TestCase):
             (folder / "claude-code/current").write_text("2.1.400\n")
             return installed
 
+        steps = []
         with patch.object(claude_code.installs, "ensure", side_effect=ensure):
-            client.login(lambda _url: None, cancelled, timeout=5)  # Already signed in after the install.
+            client.login(lambda _url: None, cancelled, timeout=5, on_step=steps.append)  # Signed in already.
         self.assertEqual(order, [("claude-code", tools, True)])
+        self.assertEqual(steps, ["Downloading Claude Code: 48 of 112 MB", "Starting Claude sign-in…"])
         failing = ProviderError("Veyra couldn't download Claude Code, which this subscription needs.")
         with patch.object(claude_code.installs, "ensure", side_effect=failing), \
                 self.assertRaisesRegex(ProviderError, "couldn't download Claude Code"):
