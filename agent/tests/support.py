@@ -67,18 +67,45 @@ class FakeAccount:
         return ["gpt-plan-1", "gpt-plan-2"]
 
 
+class FakeCodeAccount(FakeAccount):
+    """Claude's and Gemini's sign-in: the last page shows a code that the owner pastes back into Veyra."""
+    GOOD_CODE = "good-code#state-1234"
+
+    def __init__(self, world, service):
+        super().__init__(world, service)
+        self.code_shown_by = {"claude": "Claude", "gemini_plan": "Google"}[service]
+        self.waiting = False
+
+    def login(self, on_url, cancelled, timeout=300):
+        self.waiting = True
+        try:
+            super().login(on_url, cancelled, timeout)
+        finally:
+            self.waiting = False
+
+    def enter_code(self, text):
+        self.world.codes.append(text)
+        if not self.waiting:
+            raise ProviderError(f"No {conversation.NAMES[self.service]} sign-in is waiting for a code.")
+        if text.strip() != self.GOOD_CODE:
+            raise ProviderError(f"That isn't a {conversation.NAMES[self.service]} sign-in code.")
+        self.world.finish[self.service].set()
+
+
 class World:
     """Stands in for the providers package: which services are signed in, and what they reply."""
 
     def __init__(self):
-        self.signed = {"chatgpt": False, "claude": False}
-        self.finish = {"chatgpt": threading.Event(), "claude": threading.Event()}
+        self.signed = {"chatgpt": False, "claude": False, "gemini_plan": False}
+        self.finish = {"chatgpt": threading.Event(), "claude": threading.Event(), "gemini_plan": threading.Event()}
         self.replies = []
         self.created = []
         self.logins, self.logouts = [], []
+        self.codes = []           # every sign-in code pasted, in order
         self.login_error = None
         self.create_error = None
-        self.models = {"chatgpt": "gpt-plan-1", "claude": "sonnet", "openai": "gpt-5.6", "anthropic": "claude-api"}
+        self.models = {"chatgpt": "gpt-plan-1", "claude": "sonnet", "gemini_plan": "gemini-plan",
+                       "openai": "gpt-5.6", "anthropic": "claude-api", "gemini_api": "gemini-api"}
 
     def create(self, name, context):
         if self.create_error:
@@ -95,7 +122,7 @@ class World:
         return self.signed[name] if name in SUBSCRIPTIONS else bool(context.vault.api_key(name))
 
     def account(self, name, context):
-        return FakeAccount(self, name)
+        return (FakeCodeAccount if name in ("claude", "gemini_plan") else FakeAccount)(self, name)
 
     @property
     def provider(self):

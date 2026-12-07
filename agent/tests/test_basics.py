@@ -34,6 +34,10 @@ class Intents(unittest.TestCase):
             ("use subscription mode", ("subscriptions", None)),
             ("Use the API", ("keys", None)),
             ("/provider claude", ("use", "claude")),
+            ("Use my Gemini subscription.", ("use", "gemini_plan")),
+            ("Use the Gemini API.", ("use", "gemini_api")),
+            ("/provider gemini_api", ("use", "gemini_api")),
+            ("/provider gemini", ("use", "gemini_plan")),
             ("/provider nonsense", ("unknown_service", None)),
         ]:
             self.assertEqual(parse_intent(text), expected, text)
@@ -48,6 +52,10 @@ class Intents(unittest.TestCase):
             ("Disconnect current service", ("logout", None)),
             ("sign out of my Anthropic account", ("logout", "claude")),
             ("Log out from ChatGPT", ("logout", "chatgpt")),
+            ("Sign in with Gemini.", ("sign_in", "gemini_plan")),
+            ("sign out of my Google account", ("logout", "gemini_plan")),
+            ("Log out of Gemini", ("logout", "gemini_plan")),
+            ("save my GEMINI_API_KEY", ("keys", "gemini_api")),
             ("What model are you using?", ("status", None)),
             ("Add my Anthropic API key", ("keys", "anthropic")),
             ("configure OPENAI_API_KEY", ("keys", "openai")),
@@ -105,6 +113,10 @@ class Storage(unittest.TestCase):
         self.assertEqual(vault.redact(text), "a [API key hidden] b [API key hidden] c [API key hidden] d [API key hidden]")
         self.assertTrue(vault.contains_secret("my key: custom-saved-secret"))
         self.assertFalse(vault.contains_secret("nothing secret here"))
+        google = "AIza" + "SyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q"
+        self.assertEqual(vault.redact(f"key {google}. GEMINI_API_KEY=abc"), "key [API key hidden]. [API key hidden]")
+        self.assertTrue(vault.contains_secret(google))
+        self.assertFalse(vault.contains_secret("AIza is a prefix"))
 
     def test_concurrent_edits_keep_every_change(self):
         vault = Vault(self.root / "secrets", env={})
@@ -116,7 +128,7 @@ class Storage(unittest.TestCase):
             thread.start()
         for thread in threads:
             thread.join()
-        self.assertEqual(vault.saved_api_keys(), {"openai": True, "anthropic": True})
+        self.assertEqual(vault.saved_api_keys(), {"openai": True, "anthropic": True, "gemini_api": False})
 
     def test_a_failed_edit_changes_nothing(self):
         vault = Vault(self.root / "secrets", env={})

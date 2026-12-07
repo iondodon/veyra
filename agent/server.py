@@ -153,7 +153,7 @@ def handler(web):
             if not self.admitted():
                 return
             actions = {"/api/messages": app.submit, "/api/cancel": app.cancel, "/api/keys": app.save_key,
-                       "/api/password": app.change_password}
+                       "/api/password": app.change_password, "/api/sign-in-code": app.sign_in_code}
             if self.path not in actions:
                 return self.respond(404, {"error": "Page not found."})
             if self.path == "/api/keys" and not self.local():

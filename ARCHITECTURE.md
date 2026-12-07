@@ -5,10 +5,12 @@ Veyra has two programs that live in this repository:
 - **The supervisor** (`supervisor/`) runs the agent from the checked-out Git commit, restarts it when
   `HEAD` changes, and serves a recovery page on `http://127.0.0.1:3001`. It never imports agent code.
 - **The agent** (`agent/`) is the web app on port 3000, the conversation with the model, and the
-  connections to the four services. Veyra rewrites this part of itself.
+  connections to the six services. Veyra rewrites this part of itself.
 
 Nothing outside the Python standard library is needed except `PyJWT[crypto]`, which verifies
-ChatGPT sign-in tokens. `agent/START` keeps a virtual environment in `.venv/` for it.
+ChatGPT sign-in tokens. `agent/START` keeps a virtual environment in `.venv/` for it, installing pip
+first (from Python's `ensurepip`, else from `bootstrap.pypa.io`) when the system's Python has none.
+The Claude and Gemini subscriptions run official clients that Veyra downloads itself (below).
 
 ## The contract between them
 
@@ -44,7 +46,8 @@ recovery page can restore.
 |---|---|---|
 | `state/supervisor/` | supervisor | `lock` (one supervisor per repository), `supervisor.log`, `last_working.json` |
 | `state/veyra.db` | agent | The chat log and settings (chosen service). No secrets. |
-| `state/secrets/` | agent | `vault.db`: API keys, the network password hash, ChatGPT tokens. `claude/`: Claude Code's own sign-in. Private to the owner (0700/0600). |
+| `state/secrets/` | agent | `vault.db`: API keys, the network password hash, ChatGPT tokens. `claude/`: Claude Code's own sign-in. `gemini/`: the Antigravity CLI's private home with its Google sign-in. Private to the owner (0700/0600). |
+| `state/tools/` | agent | Official clients Veyra downloaded: `claude-code/` and `antigravity/`, each a version folder and a `current` file naming it. No secrets. |
 
 Never read, print or copy anything under `state/secrets/`.
 
@@ -59,10 +62,10 @@ Never read, print or copy anything under `state/secrets/`.
 | `intents.py` | `parse_intent(text)`: recognises setup phrases such as "Use my Claude subscription" without a model. |
 | `commands.py` | `run_command(command)`: runs one approved shell command from the repository root. |
 | `cancellation.py` | Stopping the message being handled: blocking work registers how to end itself (kill a process group, shut down a socket), and `Cancelled` is raised where it was waiting. |
-| `host_browser.py` | Opens a sign-in link in a browser on the computer running Veyra. |
+| `host_browser.py` | Opens the ChatGPT sign-in link in a browser on the computer running Veyra. |
 | `release_notes.py` | Validates `release_notes.json`, shown once each new version is ready. |
 | `server.py` | The HTTP server: pages, JSON API, network password, update monitor injection. |
-| `providers/` | The four services behind one interface (below). |
+| `providers/` | The six services behind one interface (below). |
 | `web/` | The chat page, its styles and scripts, fonts, and `updates.js`. |
 
 ### Services (`providers/`)
@@ -70,8 +73,9 @@ Never read, print or copy anything under `state/secrets/`.
 ```python
 from providers import create, signed_in, Context, Reply, CommandResult, ProviderError
 
-context = Context(env=os.environ, vault=vault, claude_dir=state / "secrets/claude")
-provider = create("claude", context)        # "chatgpt", "claude", "openai" or "anthropic"
+context = Context(env=os.environ, vault=vault, claude_dir=state / "secrets/claude",
+                  gemini_dir=state / "secrets/gemini", tools_dir=state / "tools")
+provider = create("claude", context)        # "chatgpt", "claude", "gemini_plan", "openai", "anthropic", "gemini_api"
 reply = provider.ask(instructions, "Hello", web_search=True)  # Reply(text="…", commands=["ls"], search=…)
 reply = provider.report(instructions, [CommandResult(...)], web_search=True)  # results of reply.commands
 provider.forget()                           # drop the conversation's context
@@ -80,16 +84,34 @@ provider.forget()                           # drop the conversation's context
 - `chatgpt.py`: ChatGPT plan sign-in (OAuth with PKCE, tokens in the vault) and plan model catalog.
 - `responses.py`: the OpenAI Responses API, used by the ChatGPT plan and the OpenAI API.
 - `anthropic_api.py`: the Anthropic Messages API.
+- `gemini_api.py`: the Gemini API (`generateContent`, `GEMINI_API_KEY`), replaying model turns exactly
+  so their thought signatures survive.
 - `claude_code.py`: the Claude subscription through the official Claude Code client.
-- `web_search.py`: reads each service's own search records into a `Search` (searches, failures, sources).
-- `http.py`: small JSON and server-sent-event helpers over `urllib`.
+- `antigravity.py`: the Gemini subscription through Google's official Antigravity CLI (`agy`). Each
+  request is one headless `agy` run with a Veyra agent file that grants only `finish` and, with
+  search on, `search_web`; settings deny every local tool. Veyra stops a run whose `init` event doesn't
+  name that agent in review mode, or whose model starts any other tool (`init.tools` lists every tool
+  the CLI has, so it isn't checked). The CLI keeps its Google sign-in in its own home under
+  `state/secrets/gemini`; Veyra never reads or reuses those tokens.
+- `code_sign_in.py`: `CodeSignIn`, shared by both clients' sign-in: runs the client's login, shows only
+  a link it has validated, and writes the code the owner pasted back to the client, which finishes the
+  sign-in itself (PKCE).
+- `installs.py`: downloads Claude Code and the Antigravity CLI from their publishers' release manifests
+  into `state/tools/`, checking each against its published SHA-256 and size or SHA-512 before it runs.
+  Updates are checked at each sign-in; a failed update keeps the working copy. `VEYRA_CLAUDE_BIN` and
+  `VEYRA_AGY_BIN` point at another copy instead.
+- `web_search.py`: reads each service's own search records into a `Search` (searches, failures,
+  sources, and Google Search suggestions).
+- `http.py`: small JSON, streaming and server-sent-event helpers over `urllib`.
 
 Each provider keeps its own conversation history and only adds to it after a reply succeeds. Errors
 are `ProviderError`; `sign_in_required=True` means the subscription needs signing in again.
 
 Web search is each service's own: the `web_search` tool of the Responses API, Anthropic's
-`web_search_20260209` (or `web_search_20250305` on older models) with paused turns resumed, and Claude
-Code's built-in WebSearch as its only tool. The service runs the searches; nothing runs locally, so
+`web_search_20260209` (or `web_search_20250305` on older models) with paused turns resumed, Claude
+Code's built-in WebSearch as its only tool, the Gemini API's `googleSearch` grounding, and the
+Antigravity CLI's `search_web`. Replies grounded in Google Search carry up to five search suggestions,
+which the page must show (Google's terms). The service runs the searches; nothing runs locally, so
 searches need no approval. The `web_search` setting (on unless the owner turns it off with `/search off`
 or Settings → Web search) is passed with every request. Changing it calls `forget()`, because a
 history with search calls in it may not replay without the search tool. `reply.search` reaches the
@@ -110,6 +132,7 @@ Basic auth as `veyra` with the network password. POSTs must come from the page's
 | `POST /api/messages` | `{text, approval_id?}`. |
 | `POST /api/cancel` | `{}`. Stops the message being handled; 409 when Veyra is idle. Status shows `stopping` and `working_seconds`. |
 | `POST /api/keys` | `{provider, key}`. Local clients only. |
+| `POST /api/sign-in-code` | `{code}`. The code a Claude or Google sign-in page showed, for the sign-in waiting for one; 409 says why it wasn't accepted. It never enters the chat log. |
 | `POST /api/password` | `{current_password, new_password}`. |
 
 Each agent start is a new session with a new `ui_version`; open pages reload once their drafts are

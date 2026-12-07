@@ -16,12 +16,12 @@ import re
 import secrets
 import sqlite3
 
-API_KEY_NAMES = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+API_KEY_NAMES = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "gemini_api": "GEMINI_API_KEY"}
 DEFAULT_PASSWORD = "veyra"
 HIDDEN = "[API key hidden]"
 PASSWORD_ITERATIONS = 200_000
-KEY_PATTERN = re.compile(r"\bsk-[A-Za-z0-9_-]{8,}")
-ASSIGNMENT_PATTERN = re.compile(r"\b(?:OPENAI_API_KEY|ANTHROPIC_API_KEY)\s*[:=]\s*\S+", re.I)
+KEY_PATTERN = re.compile(r"\bsk-[A-Za-z0-9_-]{8,}|\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])")
+ASSIGNMENT_PATTERN = re.compile(r"\b(?:OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY)\s*[:=]\s*\S+", re.I)
 
 
 class VaultError(RuntimeError):
@@ -104,7 +104,7 @@ class Vault:
 
     def save_api_key(self, provider, key):
         if provider not in API_KEY_NAMES:
-            raise VaultError("Choose OpenAI or Anthropic.")
+            raise VaultError("Choose OpenAI, Anthropic or Gemini.")
         if not isinstance(key, str) or not re.fullmatch(r"[!-~]{8,4096}", key):
             raise VaultError("Enter an API key without spaces or line breaks.")
         with self.edit("api_keys", {}) as keys:

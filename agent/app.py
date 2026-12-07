@@ -26,7 +26,7 @@ from intents import approval_answer
 import providers
 from release_notes import load_notes
 from store import PAGE_SIZE, Store
-from vault import Vault, VaultError
+from vault import API_KEY_NAMES, Vault, VaultError
 
 AGENT = Path(__file__).resolve().parent
 ROOT = AGENT.parent
@@ -68,7 +68,8 @@ class App:
         self.lock = threading.Lock()
         self.inbox = queue.Queue()
         self.accepted = set()  # Fingerprints of Authorization headers that matched the password.
-        context = providers.Context(env=env, vault=self.vault, claude_dir=state / "secrets/claude")
+        context = providers.Context(env=env, vault=self.vault, claude_dir=state / "secrets/claude",
+                                    gemini_dir=state / "secrets/gemini", tools_dir=state / "tools")
         self.conversation = Conversation(post=self.post, settings=self.store, context=context,
                                          instructions=load_instructions(self.commit), root=root,
                                          **conversation_options)
@@ -120,8 +121,8 @@ class App:
     def status(self, local):
         service = dict(self.conversation.status)
         approval_id = service.pop("approval_id")
-        if not local:
-            service["sign_in_url"] = None  # The sign-in callback only works on Veyra's computer.
+        if not local and not service["code_shown_by"]:
+            service["sign_in_url"] = None  # That sign-in's callback only works on Veyra's computer.
         job = self.job
         working = int(time.monotonic() - self.started) if job else None
         return {"ready": self.ready, "busy": self.busy, "working_seconds": working,
@@ -167,11 +168,23 @@ class App:
         job.cancel()
         return 202, {"ok": True}
 
+    def sign_in_code(self, payload):
+        """A code a sign-in page showed, pasted from any device. It finishes that sign-in and never
+        enters the chat log."""
+        code = payload.get("code") if isinstance(payload, dict) else None
+        if not isinstance(code, str) or not code.strip() or len(code) > 4096:
+            return 400, {"error": "Paste the code the sign-in page showed."}
+        try:
+            self.conversation.enter_sign_in_code(code)
+        except providers.ProviderError as error:
+            return 409, {"error": str(error)}
+        return 200, {"ok": True}
+
     def key_settings(self, local):
         saved = self.vault.saved_api_keys()
         return {"can_save_keys": local, "keys": [
             {"provider": name, "key_name": variable, "saved": saved[name]}
-            for name, variable in (("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY"))]}
+            for name, variable in API_KEY_NAMES.items()]}
 
     def save_key(self, payload):
         if not isinstance(payload, dict):

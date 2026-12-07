@@ -11,10 +11,17 @@ Requires Python 3 with `venv`.
 ./supervisor/supervisor
 ```
 
-Open **http://localhost:3000**. In **Settings**, choose a ChatGPT subscription, a Claude subscription
-(needs the official Claude Code client), or the OpenAI or Anthropic API. There is no default service
-and Veyra never switches to API billing on its own. Finish subscription sign-in on the computer running
-Veyra. Save API keys only in **Settings → API keys** on localhost, never in chat.
+`agent/START` prepares Python's environment, installing pip first if the system's Python has none.
+
+Open **http://localhost:3000**. In **Settings**, choose a ChatGPT, Claude or Gemini subscription, or the
+OpenAI, Anthropic or Gemini API. There is no default service and Veyra never switches to API billing on
+its own. Save API keys only in **Settings → API keys** on localhost, never in chat.
+
+Claude and Gemini subscriptions sign in from any device: open the link Veyra shows, sign in, and paste
+the code the page gives you into the sign-in code box in the chat. They run through the official
+clients, Claude Code and Google's Antigravity CLI. On first sign-in Veyra downloads the client from its
+publisher into `state/tools/` and checks it against the publisher's checksum; later sign-ins update it.
+Finish ChatGPT sign-in on the computer running Veyra.
 
 ## Use
 
@@ -22,8 +29,9 @@ Describe what you want in chat. Veyra proposes commands for your approval, imple
 it, and commits the next version. The new version starts automatically and tells you what changed.
 
 Web search is on for every service. When a question needs current information, the service searches the
-web itself, and the sources appear under the reply. The OpenAI and Anthropic APIs bill searches
-separately. Turn it off in **Settings → Web search** or with `/search off`.
+web itself, and the sources appear under the reply. The OpenAI, Anthropic and Gemini APIs bill searches
+separately. Replies grounded in Google Search also show Google's search suggestions. Turn it off in
+**Settings → Web search** or with `/search off`.
 
 Replies have no time limit. While Veyra works, **Stop** replaces **Send** and ends the request at once:
 the model request or the running command stops, nothing more runs for it, and the model never sees the
@@ -41,7 +49,7 @@ works without the agent; don't expose its port to the network.
 
 - `agent/`: the app and its connections to the services
 - `supervisor/`: starting, restarting and recovering the agent
-- `state/`: chat history, settings and credentials, ignored by Git
+- `state/`: chat history, settings, credentials and the downloaded clients, ignored by Git
 - `workspace/`: a local development area, ignored by Git
 
 `ARCHITECTURE.md` explains how the parts fit together.

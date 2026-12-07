@@ -70,5 +70,18 @@ logo, the running version and the connection. If a second page is ever added, gi
 links, with the current page underlined in evergreen. Settings open as a drawer from the right (a
 bottom sheet on phones).
 
+## Sign-in and sources
+
+- **Sign-in by code.** When a sign-in link works on any device (Claude, Gemini), the setup entry keeps
+  its Continue button and adds a sign-in code box under a hairline: a sans label naming who shows the
+  code ("Sign-in code from Google"), a mono input, because the content is a code, and an evergreen
+  "Finish sign-in" button. A problem appears under the row in rust, in plain words, and clears as the
+  owner types. Only the newest box shows while that sign-in waits for its code. The code never enters
+  the log. ChatGPT, whose link finishes only on the computer running Veyra, has no box.
+- **Sources** sit under the reply that used them: the pages as jade-ink links with their host, then,
+  for replies grounded in Google Search, a row of 6px chips with the suggested searches, led by
+  "Google Search suggestions". Google's terms require the row; keep it plain and keep each chip a link
+  to that search.
+
 Motion: the only unprompted animation is a new version band unfolding once when it arrives. Panels
 may animate when the owner opens them. Everything respects `prefers-reduced-motion`.

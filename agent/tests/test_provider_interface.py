@@ -3,7 +3,7 @@ import unittest
 from test_provider_support import context, temp_dir, temp_vault
 
 import providers
-from providers import CommandResult, Conversation, ProviderError, Turn, Call
+from providers import CommandResult, Context, Conversation, ProviderError, Turn, Call
 from providers.chatgpt import ChatGPTAccount
 from providers.web_search import Search
 
@@ -15,13 +15,13 @@ class ChoiceTests(unittest.TestCase):
         self.assertEqual(providers.parse_choice("CHATGPT\n"), "chatgpt")
 
     def test_only_known_services_parse(self):
-        for junk in ("gemini", "", None, 7, "openai anthropic", "OpenAI API", "claude subscription"):
+        for junk in ("bard", "", None, 7, "openai anthropic", "OpenAI API", "claude subscription", "gemini api"):
             self.assertIsNone(providers.parse_choice(junk))
 
     def test_names_labels_and_subscriptions_agree(self):
-        self.assertEqual(providers.NAMES, ("chatgpt", "claude", "openai", "anthropic"))
+        self.assertEqual(providers.NAMES, ("chatgpt", "claude", "gemini_plan", "openai", "anthropic", "gemini_api"))
         self.assertEqual(set(providers.LABELS), set(providers.NAMES))
-        self.assertEqual(providers.SUBSCRIPTIONS, ("chatgpt", "claude"))
+        self.assertEqual(providers.SUBSCRIPTIONS, ("chatgpt", "claude", "gemini_plan"))
 
 
 class CreateTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class CreateTests(unittest.TestCase):
         self.vault = temp_vault(self, env={"OPENAI_API_KEY": "sk-env-openai-key", "ANTHROPIC_API_KEY": "sk-env-ant-key"})
 
     def test_available_keys_do_not_imply_a_choice(self):
-        for missing in (None, "", "gemini"):
+        for missing in (None, "", "bard", "gemini_api"):
             with self.assertRaises(ProviderError):
                 providers.create(missing, context(self.vault))
 
@@ -57,20 +57,27 @@ class CreateTests(unittest.TestCase):
 
     def test_account_is_only_for_subscriptions(self):
         self.assertIsInstance(providers.account("chatgpt", context(self.vault)), ChatGPTAccount)
-        for name in ("openai", "anthropic", "gemini", None):
+        for name in ("openai", "anthropic", "gemini_api", "bard", None):
             with self.assertRaises(ProviderError):
                 providers.account(name, context(self.vault))
+        with self.assertRaisesRegex(ProviderError, "isn't set up"):
+            providers.account("gemini_plan", context(self.vault))  # No private folder for the CLI.
 
     def test_unknown_names_are_never_signed_in(self):
-        for name in ("gemini", None, ""):
+        for name in ("bard", "gemini", "antigravity", "gemini_api", None, ""):
             self.assertFalse(providers.signed_in(name, context(self.vault)))
 
-    def test_missing_claude_code_means_not_signed_in(self):
+    def test_missing_official_clients_mean_not_signed_in(self):
         home = temp_dir(self)
         env = {"HOME": str(home), "PATH": str(home)}
-        self.assertFalse(providers.signed_in("claude", context(self.vault, env, home / "claude")))
-        with self.assertRaisesRegex(ProviderError, "Claude Code is needed"):
-            providers.create("claude", context(self.vault, env, home / "claude"))
+        ready = Context(env=env, vault=self.vault, claude_dir=home / "claude", gemini_dir=home / "gemini",
+                        tools_dir=home / "tools")
+        for name, client in (("claude", "Claude Code"), ("gemini_plan", "The Antigravity CLI")):
+            self.assertFalse(providers.signed_in(name, ready))
+            with self.assertRaisesRegex(ProviderError, client + " isn't installed yet") as raised:
+                providers.create(name, ready)
+            self.assertTrue(raised.exception.sign_in_required)
+        self.assertFalse((home / "tools").exists(), "Nothing downloads before a sign-in.")
 
     def test_chatgpt_without_a_sign_in_never_uses_the_api_key(self):
         with self.assertRaises(ProviderError) as raised:

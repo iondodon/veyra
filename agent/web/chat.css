@@ -89,6 +89,9 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 .message .sources a{color:var(--jade-ink);font-weight:500}
 .message .sources .host{margin-left:8px;font-size:13px}
 .message .sources .failed{margin:8px 0 0;color:var(--rust)}
+.message .sources .suggestions{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:10px}
+.message .sources .suggestions a{padding:3px 10px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--ink);font-size:13.5px;text-decoration:none;overflow-wrap:anywhere}
+.message .sources .suggestions a:hover{border-color:var(--control)}
 /* Commands and their output. */
 .message.tool{margin-bottom:10px}
 .message.tool+.message:not(.tool){margin-top:24px}
@@ -129,6 +132,17 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 .setup-actions [data-signin-link]{background:var(--evergreen);border-color:var(--evergreen);color:var(--paper)}
 .setup-actions button:disabled{opacity:.45}
 .setup-help{margin:10px 0 0;font-size:13.5px;color:var(--moss)}
+/* A sign-in code pasted back from any device: a code, so it is set in mono. */
+.code-form{max-width:34rem;margin-top:18px;padding-top:14px;border-top:1px solid var(--line);font-family:var(--sans)}
+.code-form label{display:block;margin-bottom:7px;font-size:14px;font-weight:600;color:var(--ink)}
+.code-row{display:flex;gap:9px}
+.code-row input{flex:1;min-width:0;padding:10px 12px;border:1px solid var(--control);border-radius:10px;background:var(--paper);color:var(--ink);font:15px var(--mono)}
+.code-row input::placeholder{font-family:var(--sans);color:var(--moss)}
+.code-row input:focus-visible{outline:3px solid #36b99566;outline-offset:0;border-color:var(--evergreen)}
+.code-row button{flex-shrink:0;min-height:42px;padding:9px 16px;border:1px solid var(--evergreen);border-radius:10px;background:var(--evergreen);color:var(--paper);font:600 14px var(--sans)}
+.code-row button:hover:not(:disabled){background:var(--evergreen-2)}
+.code-row button:disabled{opacity:.45}
+.code-problem{margin:8px 0 0;font-size:14px;line-height:1.5;color:var(--rust)}
 
 /* ---------- Chat: composer ---------- */
 .chat-page footer{position:relative;flex-shrink:0;padding:10px 24px max(12px,env(safe-area-inset-bottom));background:var(--fog)}

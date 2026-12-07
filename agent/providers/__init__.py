@@ -1,6 +1,7 @@
-"""The four model services behind one interface.
+"""The model services behind one interface: three subscriptions and three APIs.
 
-    context = Context(env=os.environ, vault=vault, claude_dir=state / "secrets/claude")
+    context = Context(env=os.environ, vault=vault, claude_dir=state / "secrets/claude",
+                      gemini_dir=state / "secrets/gemini", tools_dir=state / "tools")
     provider = create("claude", context)
     reply = provider.ask(instructions, "Hello", web_search=True)  # Reply(text="…", commands=["ls"])
     reply = provider.report(instructions, [CommandResult(...)], web_search=True)
@@ -22,17 +23,19 @@ from vault import Vault, VaultError
 
 from .web_search import Search
 
-NAMES = ("chatgpt", "claude", "openai", "anthropic")
-LABELS = {"chatgpt": "ChatGPT subscription", "claude": "Claude subscription",
-          "openai": "OpenAI API", "anthropic": "Anthropic API"}
-SUBSCRIPTIONS = ("chatgpt", "claude")
+NAMES = ("chatgpt", "claude", "gemini_plan", "openai", "anthropic", "gemini_api")
+LABELS = {"chatgpt": "ChatGPT subscription", "claude": "Claude subscription", "gemini_plan": "Gemini subscription",
+          "openai": "OpenAI API", "anthropic": "Anthropic API", "gemini_api": "Gemini API"}
+SUBSCRIPTIONS = ("chatgpt", "claude", "gemini_plan")
 
 
 @dataclass(frozen=True)
 class Context:
-    env: Mapping[str, str]   # process environment: model overrides, PATH/HOME etc. for Claude Code
+    env: Mapping[str, str]   # process environment: model overrides, PATH etc. for the official clients
     vault: Vault
     claude_dir: Path         # Claude Code's own config directory (state/secrets/claude)
+    gemini_dir: Path | None = None   # the Antigravity CLI's private home (state/secrets/gemini)
+    tools_dir: Path | None = None    # downloaded official clients (state/tools); None: never download
 
 
 class ProviderError(RuntimeError):
@@ -75,19 +78,24 @@ def create(name, context):
     """Build the named service. Raises ProviderError when it can't be used yet."""
     choice = parse_choice(name)
     if choice is None:
-        raise ProviderError("Choose the ChatGPT subscription, the Claude subscription, the OpenAI API "
-                            "or the Anthropic API.")
+        raise ProviderError("Choose the ChatGPT, Claude or Gemini subscription, or the OpenAI, Anthropic "
+                            "or Gemini API.")
     if choice == "chatgpt":
         from .chatgpt import ChatGPTAccount
         from .responses import ChatGPTPlan
         return ChatGPTPlan(ChatGPTAccount(context.vault), context.env.get("CHATGPT_MODEL") or None)
     if choice == "claude":
-        from .claude_code import ClaudeCode, ClaudeSubscription
-        return ClaudeSubscription(ClaudeCode(context.claude_dir, context.env),
-                                  context.env.get("CLAUDE_SUBSCRIPTION_MODEL") or None)
+        from .claude_code import ClaudeSubscription
+        return ClaudeSubscription(account("claude", context), context.env.get("CLAUDE_SUBSCRIPTION_MODEL") or None)
+    if choice == "gemini_plan":
+        from .antigravity import GeminiPlan
+        return GeminiPlan(account("gemini_plan", context), context.env.get("GEMINI_SUBSCRIPTION_MODEL") or None)
     if choice == "openai":
         from .responses import OpenAIAPI
         return OpenAIAPI(context.vault, context.env)
+    if choice == "gemini_api":
+        from .gemini_api import GeminiAPI
+        return GeminiAPI(context.vault, context.env)
     from .anthropic_api import AnthropicAPI
     return AnthropicAPI(context.vault, context.env)
 
@@ -104,15 +112,20 @@ def signed_in(name, context):
 
 
 def account(name, context):
-    """The sign-in side of a subscription: ChatGPTAccount or ClaudeCode."""
+    """The sign-in side of a subscription: ChatGPTAccount, ClaudeCode or Antigravity."""
     choice = parse_choice(name)
     if choice == "chatgpt":
         from .chatgpt import ChatGPTAccount
         return ChatGPTAccount(context.vault)
     if choice == "claude":
         from .claude_code import ClaudeCode
-        return ClaudeCode(context.claude_dir, context.env)
-    raise ProviderError("Only the ChatGPT and Claude subscriptions have an account to sign in to.")
+        return ClaudeCode(context.claude_dir, context.env, context.tools_dir)
+    if choice == "gemini_plan":
+        from .antigravity import Antigravity
+        if context.gemini_dir is None:
+            raise ProviderError("The Gemini subscription isn't set up on this computer.")
+        return Antigravity(context.gemini_dir, context.env, context.tools_dir)
+    raise ProviderError("Only the ChatGPT, Claude and Gemini subscriptions have an account to sign in to.")
 
 
 # Shared by the providers ----------------------------------------------------------------

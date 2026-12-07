@@ -21,24 +21,27 @@ import providers
 from providers import ProviderError, SUBSCRIPTIONS
 from vault import API_KEY_NAMES
 
-NAMES = {"chatgpt": "ChatGPT", "claude": "Claude", "openai": "OpenAI", "anthropic": "Anthropic"}
+NAMES = {"chatgpt": "ChatGPT", "claude": "Claude", "gemini_plan": "Gemini",
+         "openai": "OpenAI", "anthropic": "Anthropic", "gemini_api": "Gemini"}
 USING = {"chatgpt": "your ChatGPT subscription", "claude": "your Claude subscription",
-         "openai": "the OpenAI API", "anthropic": "the Anthropic API"}
+         "gemini_plan": "your Gemini subscription", "openai": "the OpenAI API", "anthropic": "the Anthropic API",
+         "gemini_api": "the Gemini API"}
 
 INTRO = (
     "I'm Veyra. Choose how you'd like to connect:\n\n"
     "• Sign in with your ChatGPT subscription.\n"
     "• Sign in with your Claude subscription.\n"
-    "• Use an API: save OPENAI_API_KEY for OpenAI or ANTHROPIC_API_KEY for Anthropic "
-    "in the private API key form, then choose that API.\n\n"
+    "• Sign in with your Gemini subscription (your Google account).\n"
+    "• Use an API: save OPENAI_API_KEY for OpenAI, ANTHROPIC_API_KEY for Anthropic or GEMINI_API_KEY "
+    "for Gemini in the private API key form, then choose that API.\n\n"
     "I'll choose the model for your selected service and tell you its name. "
     "Your sign-ins, API keys, and service choice are saved for future starts. "
     "You can also choose a service or add keys in Settings. "
     "I'll ask before running commands."
 )
 SETUP_HELP = (
-    "Choose how you'd like to connect in Settings: ChatGPT subscription, Claude subscription, "
-    "OpenAI API, or Anthropic API. For API access, add your key under Settings → API keys. "
+    "Choose how you'd like to connect in Settings: the ChatGPT, Claude or Gemini subscription, "
+    "or the OpenAI, Anthropic or Gemini API. For API access, add your key under Settings → API keys. "
     "You can also use the sign-in and private API key buttons below."
 )
 
@@ -47,7 +50,7 @@ STOPPED = "Stopped. Veyra didn't finish that request; only what's shown above wa
 SEARCH_SETTING = "web_search"   # saved as true or false; on when never set
 SEARCH_ON = ("Web search is on. When a question needs current information, the service searches the web "
              "itself, without asking first, and the reply lists its sources. Searches send your question's "
-             "topic to the service, and the OpenAI and Anthropic APIs bill each search.")
+             "topic to the service, and the OpenAI, Anthropic and Gemini APIs bill each search.")
 SEARCH_OFF = "Web search is off. Turn it back on in Settings or with /search on."
 SEARCH_HELP = "Use /search on or /search off to change web search, or /search to check it."
 
@@ -60,11 +63,22 @@ class Approval:
 
 @dataclass
 class SignIn:
-    """A subscription sign-in running in the background."""
+    """A subscription sign-in running in the background.
+
+    ``code_shown_by`` is set when its link works on any device and the sign-in ends with a code
+    that service's page shows (Claude, or Google for Gemini), which the owner pastes back. Otherwise
+    the link only finishes in a browser on the computer running Veyra (ChatGPT).
+    """
     service: str
     open_browser: bool
+    account: object = None
+    code_shown_by: str | None = None
     url: str | None = None
     cancelled: threading.Event = field(default_factory=threading.Event)
+
+    def instructions(self):
+        return (f"Choose Continue with {NAMES[self.service]} below and sign in, in any browser, on any device. "
+                f"{self.code_shown_by} then shows a code: paste it into the sign-in code box below.")
 
 
 class Conversation:
@@ -98,6 +112,7 @@ class Conversation:
         self.status = {
             "provider": self.choice, "model": self.provider.model if self.provider else None,
             "connected": self.provider is not None, "sign_in_url": sign_in.url if sign_in else None,
+            "code_shown_by": sign_in.code_shown_by if sign_in else None,
             "approval_id": self.pending.id if self.pending else None,
             "web_search": self.web_search(),
         }
@@ -158,7 +173,7 @@ class Conversation:
         if action == "logout":
             return self.logout(service)
         if action == "subscriptions":
-            return self.post("Choose Continue with ChatGPT or Continue with Claude below, "
+            return self.post("Choose Continue with ChatGPT, Continue with Claude or Continue with Gemini below, "
                              "or choose a subscription in Settings.", kind="setup")
         if action == "sign_in":
             return self.sign_in(service)
@@ -172,8 +187,8 @@ class Conversation:
         if action == "intro":
             return self.post(INTRO, kind="setup")
         if action == "unknown_service":
-            return self.post("You can use your ChatGPT subscription, your Claude subscription, "
-                             "the OpenAI API, or the Anthropic API.")
+            return self.post("You can use your ChatGPT, Claude or Gemini subscription, or the OpenAI, "
+                             "Anthropic or Gemini API.")
         if action == "account":
             return self.post(providers.account("chatgpt", self.context).status())
         if action == "models":
@@ -302,8 +317,8 @@ class Conversation:
     def request_key(self, service=None):
         name = NAMES.get(service) if service in API_KEY_NAMES else None
         text = (f"Add your {name} API key with the private form below, then ask me to use the {name} API."
-                if name else "Choose OpenAI or Anthropic in the private API key form below. "
-                "OpenAI uses OPENAI_API_KEY; Anthropic uses ANTHROPIC_API_KEY.")
+                if name else "Choose OpenAI, Anthropic or Gemini in the private API key form below. "
+                "OpenAI uses OPENAI_API_KEY, Anthropic uses ANTHROPIC_API_KEY and Gemini uses GEMINI_API_KEY.")
         self.post(text + " You can also open this form from Settings → API keys.", kind="key_request",
                   provider=service if name else None)
 
@@ -315,16 +330,40 @@ class Conversation:
         current = self.sign_ins.get(service)
         if current:
             current.open_browser = current.open_browser or open_browser
-            if open_browser and current.url:
+            if current.code_shown_by:
+                self.post(current.instructions(), kind="sign_in")
+            elif open_browser and current.url:
                 self.open_link(service, current.url)
             else:
                 self.post(f"{NAMES[service]} sign-in is being prepared on the computer running Veyra.")
             return
-        attempt = self.sign_ins[service] = SignIn(service, open_browser)
+        attempt = self.sign_ins[service] = SignIn(service, open_browser, account,
+                                                  getattr(account, "code_shown_by", None))
         self.changed()
-        self.post(f"Continue with {NAMES[service]} to open sign-in on the computer running Veyra. "
-                  "Your login will be saved for later starts.")
+        missing = getattr(account, "missing_client", lambda: None)()
+        download = (f" First Veyra downloads {missing}, the official {NAMES[service]} client, so the link "
+                    "takes a minute or two to appear." if missing else "")
+        if attempt.code_shown_by:
+            self.post(attempt.instructions() + download + " Your login will be saved for later starts.",
+                      kind="sign_in")
+        else:
+            self.post(f"Continue with {NAMES[service]} to open sign-in on the computer running Veyra. "
+                      "Your login will be saved for later starts.")
         threading.Thread(target=self.finish_sign_in, args=(account, attempt), daemon=True).start()
+
+    def enter_sign_in_code(self, text):
+        """Pass a code the owner pasted to the sign-in waiting for one, the chosen service's first.
+
+        The code never enters the chat. ProviderError says what's wrong with it.
+        """
+        # Not under the lock: the worker may hold it through a long reply. A snapshot is enough.
+        waiting = [attempt for attempt in list(self.sign_ins.values())
+                   if attempt.code_shown_by and attempt.url and not attempt.cancelled.is_set()]
+        waiting.sort(key=lambda attempt: attempt.service != self.choice)
+        if not waiting:
+            raise ProviderError("No sign-in is waiting for a code. Choose Continue with a subscription to start one.")
+        waiting[0].account.enter_code(text)
+        self.post(f"Finishing {NAMES[waiting[0].service]} sign-in…", role="system", kind="notice")
 
     def finish_sign_in(self, account, attempt):
         try:
@@ -351,7 +390,8 @@ class Conversation:
                 return
             attempt.url = url
             self.changed()
-            if attempt.open_browser and self.choice == attempt.service:
+            # A link that works anywhere is shown in the page instead: the owner may be on a phone.
+            if attempt.open_browser and self.choice == attempt.service and not attempt.code_shown_by:
                 self.open_link(attempt.service, url)
 
     def end_sign_in(self, attempt):

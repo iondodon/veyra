@@ -44,20 +44,22 @@
         </div>
         <section class="menu-section" aria-labelledby="settings-service">
           <h3 id="settings-service">Service</h3>
-          <p>Veyra talks to one service at a time. Subscriptions sign in on this computer; APIs are billed to your key.</p>
+          <p>Veyra talks to one service at a time. Subscriptions sign in with your account; APIs are billed to your key.</p>
           <button type="button" data-provider="chatgpt" data-message="Use my ChatGPT subscription.">ChatGPT subscription<small>Your ChatGPT plan</small></button>
           <button type="button" data-provider="claude" data-message="Use my Claude subscription.">Claude subscription<small>Your Claude plan, through Claude Code</small></button>
+          <button type="button" data-provider="gemini_plan" data-message="Use my Gemini subscription.">Gemini subscription<small>Your Google account, through the Antigravity CLI</small></button>
           <button type="button" data-provider="openai" data-message="Use the OpenAI API.">OpenAI API<small>Billed to your OpenAI key</small></button>
           <button type="button" data-provider="anthropic" data-message="Use the Anthropic API.">Anthropic API<small>Billed to your Anthropic key</small></button>
+          <button type="button" data-provider="gemini_api" data-message="Use the Gemini API.">Gemini API<small>Billed to your Gemini key</small></button>
         </section>
         <section class="menu-section" aria-labelledby="settings-search">
           <h3 id="settings-search">Web search</h3>
-          <p>When a question needs current information, the service searches the web itself and lists its sources under the reply. The OpenAI and Anthropic APIs bill each search.</p>
+          <p>When a question needs current information, the service searches the web itself and lists its sources under the reply. The OpenAI, Anthropic and Gemini APIs bill each search.</p>
           <button id="web-search" type="button" role="switch" aria-checked="true" data-message="/search off">Search the web<small>On for every service</small></button>
         </section>
         <section class="menu-section" aria-labelledby="settings-access">
           <h3 id="settings-access">Keys and access</h3>
-          <button type="button" data-api-keys>API keys<small>Save OpenAI or Anthropic keys on this computer</small></button>
+          <button type="button" data-api-keys>API keys<small>Save OpenAI, Anthropic or Gemini keys on this computer</small></button>
           <button type="button" data-password-settings>Change password<small>Used to open Veyra from other devices</small></button>
         </section>
         <section class="menu-section" aria-labelledby="settings-session">
@@ -97,6 +99,7 @@
           <option value="" disabled selected>Choose a service</option>
           <option value="openai">OpenAI (OPENAI_API_KEY)</option>
           <option value="anthropic">Anthropic (ANTHROPIC_API_KEY)</option>
+          <option value="gemini_api">Gemini (GEMINI_API_KEY)</option>
         </select>
         <label for="api-key">API key</label>
         <input id="api-key" type="password" autocomplete="off" minlength="8" maxlength="4096" spellcheck="false" required disabled>

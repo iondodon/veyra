@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 MAX_SOURCES = 20
 MAX_TITLE = 160
 MAX_URL = 2000
+MAX_SUGGESTIONS = 5      # Google's limit for Search suggestions shown with one grounded reply
+MAX_QUERY = 200
 
 
 @dataclass
@@ -21,6 +23,9 @@ class Search:
     searches: int = 0        # searches the service ran
     failures: int = 0        # searches the service reported as failed
     sources: list = field(default_factory=list)   # [{"title": str, "url": str}], each address once
+    # Google Search suggestions (search queries) that must be shown with a reply grounded in Google
+    # Search through the Gemini API. Each opens Google's results page for that query.
+    suggestions: list = field(default_factory=list)
 
     def add(self, url, title=None):
         if len(self.sources) >= MAX_SOURCES or not safe_url(url):
@@ -30,11 +35,19 @@ class Search:
         label = " ".join(title.split())[:MAX_TITLE] if isinstance(title, str) else ""
         self.sources.append({"title": label or urlsplit(url).hostname, "url": url})
 
+    def suggest(self, query):
+        query = " ".join(query.split())[:MAX_QUERY] if isinstance(query, str) else ""
+        if query and query not in self.suggestions and len(self.suggestions) < MAX_SUGGESTIONS:
+            self.suggestions.append(query)
+
     def event(self):
         """The chat log's copy, or None when no search was attempted."""
         if not self.searches and not self.failures:
             return None
-        return {"searches": self.searches, "failures": self.failures, "sources": list(self.sources)}
+        event = {"searches": self.searches, "failures": self.failures, "sources": list(self.sources)}
+        if self.suggestions:
+            event["suggestions"] = list(self.suggestions)
+        return event
 
 
 def safe_url(url):
@@ -134,3 +147,37 @@ def claude_code_pages(structured, content):
             continue
         pages += [(page.get("url"), page.get("title")) for page in listed if isinstance(page, dict)]
     return pages
+
+
+def antigravity(events):
+    """The Antigravity CLI's stream: its ``search_web`` steps. The CLI keeps the results to
+    itself, so there are no source links here; the reply names its own sources."""
+    search = Search()
+    for event in events:
+        step = event.get("step_update")
+        if event.get("event") != "step_update" or not isinstance(step, dict) or step.get("tool_name") != "search_web":
+            continue
+        info = step.get("tool_info") if isinstance(step.get("tool_info"), dict) else {}
+        if step.get("state") == "ERROR" or info.get("error"):
+            search.failures += 1
+        elif step.get("state") == "DONE":
+            search.searches += 1
+    return search
+
+
+def gemini(metadata):
+    """A Gemini API candidate's ``groundingMetadata``: the queries Google Search ran, the pages
+    behind the reply, and those queries again as the Search suggestions to show with it."""
+    search = Search()
+    if not isinstance(metadata, dict):
+        return search
+    queries = [query for query in metadata.get("webSearchQueries") or [] if isinstance(query, str) and query.strip()]
+    chunks = [chunk for chunk in metadata.get("groundingChunks") or [] if isinstance(chunk, dict)]
+    search.searches = len(queries) or (1 if chunks else 0)
+    for chunk in chunks:
+        web = chunk.get("web")
+        if isinstance(web, dict):
+            search.add(web.get("uri"), web.get("title"))
+    for query in queries:
+        search.suggest(query)
+    return search

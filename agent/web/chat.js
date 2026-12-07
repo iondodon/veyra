@@ -12,8 +12,9 @@ const settings = $(".settings");
 const apiDialog = $("#api-dialog");
 const passwordDialog = $("#password-dialog");
 
-const SERVICES = {chatgpt: "ChatGPT subscription", claude: "Claude subscription", openai: "OpenAI API", anthropic: "Anthropic API"};
-const SUBSCRIPTIONS = {chatgpt: "ChatGPT", claude: "Claude"};
+const SERVICES = {chatgpt: "ChatGPT subscription", claude: "Claude subscription", gemini_plan: "Gemini subscription",
+  openai: "OpenAI API", anthropic: "Anthropic API", gemini_api: "Gemini API"};
+const SUBSCRIPTIONS = {chatgpt: "ChatGPT", claude: "Claude", gemini_plan: "Gemini"};
 const COMMIT = /^[0-9a-f]{7,40}$/;
 
 let status = {ready: false, busy: false, approval_id: null, service: {}};
@@ -24,7 +25,7 @@ let notice = "";
 let authorization = "";     // Set after a password change, so this tab stays signed in.
 let polling = Promise.resolve();
 let stopping = false;       // A Stop request is on its way.
-const saving = {message: false, password: false, key: false};
+const saving = {message: false, password: false, key: false, code: false};
 
 // The log -------------------------------------------------------------------------------
 
@@ -52,6 +53,7 @@ function entry(event) {
   if (event.kind === "update") article.append(releaseLinks(event.links));
   if (event.kind === "approval") article.append(approvalButtons(event.approval_id, commands.length));
   if (event.kind === "setup" || event.kind === "key_request") setupActions(article, event);
+  if (event.kind === "sign_in") signInActions(article);
   return article;
 }
 
@@ -106,7 +108,9 @@ function searchSources(search) {
     link.href = url.href;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    item.append(link, element("span", "host", url.hostname.replace(/^www\./, "")));
+    item.append(link);
+    // Google's grounding links all pass through one redirect host; their title names the site.
+    if (url.hostname !== "vertexaisearch.cloud.google.com") item.append(element("span", "host", url.hostname.replace(/^www\./, "")));
     pages.push(item);
   }
   const summary = pages.length ? "Sources from web search"
@@ -116,6 +120,21 @@ function searchSources(search) {
     const list = element("ul");
     list.append(...pages);
     box.append(list);
+  }
+  const suggestions = (Array.isArray(search.suggestions) ? search.suggestions : [])
+    .filter(query => typeof query === "string" && query.trim()).slice(0, 5);
+  if (suggestions.length) {
+    // Google's terms: a reply grounded in Google Search is shown with its Search suggestions.
+    const row = element("div", "suggestions");
+    row.append(element("span", "", "Google Search suggestions"));
+    for (const query of suggestions) {
+      const link = element("a", "", query);
+      link.href = "https://www.google.com/search?q=" + encodeURIComponent(query);
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      row.append(link);
+    }
+    box.append(row);
   }
   if (failures) {
     box.append(element("p", "failed", searches
@@ -151,15 +170,19 @@ function approvalButtons(approvalId, count) {
   return actions;
 }
 
+function signInLink() {
+  const link = element("a");
+  link.dataset.signinLink = "";
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.hidden = true;
+  return link;
+}
+
 function setupActions(article, event) {
   const actions = element("div", "setup-actions");
   if (event.kind === "setup") {
-    const link = element("a");
-    link.dataset.signinLink = "";
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.hidden = true;
-    actions.append(link);
+    actions.append(signInLink());
     for (const [service, name] of Object.entries(SUBSCRIPTIONS)) {
       const button = element("button", "", "Continue with " + name);
       button.type = "button";
@@ -174,10 +197,47 @@ function setupActions(article, event) {
   actions.append(keys);
   article.append(actions);
   if (event.kind === "setup") {
-    const help = element("p", "setup-help", "Sign-in opens in a browser on the computer running Veyra. Finish signing in there.");
+    const help = element("p", "setup-help");
     help.dataset.signinHelp = "";
     article.append(help);
   }
+}
+
+// A sign-in that ends with a code: the link opens on any device, and the code its page shows
+// comes back through this form. Only the newest form is shown while that sign-in waits.
+let codeForms = 0;
+function signInActions(article) {
+  const actions = element("div", "setup-actions");
+  actions.append(signInLink());
+  article.append(actions);
+  const form = element("form", "code-form");
+  form.dataset.codeForm = "";
+  form.hidden = true;
+  form.noValidate = true;
+  codeForms += 1;
+  const id = "sign-in-code-" + codeForms;
+  const label = element("label", "", "Sign-in code");
+  label.htmlFor = id;
+  const field = element("input");
+  field.id = id;
+  field.name = "code";
+  field.autocomplete = "off";
+  field.autocapitalize = "off";
+  field.spellcheck = false;
+  field.setAttribute("autocorrect", "off");
+  field.maxLength = 4096;
+  field.placeholder = "Paste the code here";
+  const submit = element("button", "", "Finish sign-in");
+  submit.type = "submit";
+  const row = element("div", "code-row");
+  row.append(field, submit);
+  const problem = element("p", "code-problem");
+  problem.setAttribute("role", "alert");
+  problem.hidden = true;
+  field.addEventListener("input", () => { problem.hidden = true; refresh(); });
+  form.addEventListener("submit", event => { event.preventDefault(); sendSignInCode(form); });
+  form.append(label, row, problem);
+  article.append(form);
 }
 
 // Following the newest entry ------------------------------------------------------------
@@ -234,7 +294,8 @@ syncViewport();
 // Status and controls -------------------------------------------------------------------
 
 window.VeyraUpdates.configure({poll: false, canReload: () =>
-  !settings.open && !input.value && !saving.message && !saving.password && !saving.key});
+  !settings.open && !input.value && !saving.message && !saving.password && !saving.key && !saving.code
+  && ![...$$("[data-code-form] input")].some(field => field.value)});
 window.addEventListener("veyra:update", refresh);
 
 function available() {
@@ -288,7 +349,8 @@ function refresh() {
     if (active) button.setAttribute("aria-current", "true"); else button.removeAttribute("aria-current");
   });
   const waiting = service.provider in SUBSCRIPTIONS && !service.connected;
-  const linkReady = Boolean(status.local_client && waiting && service.sign_in_url);
+  const byCode = Boolean(waiting && service.code_shown_by);
+  const linkReady = Boolean(waiting && service.sign_in_url && (status.local_client || byCode));
   $$("[data-signin-link]").forEach(link => {
     link.hidden = !linkReady;
     link.textContent = "Continue with " + (SUBSCRIPTIONS[service.provider] || "ChatGPT");
@@ -298,11 +360,24 @@ function refresh() {
     const name = SUBSCRIPTIONS[button.dataset.subscription];
     const pending = waiting && button.dataset.subscription === service.provider;
     button.hidden = pending && linkReady;
-    button.textContent = pending && !status.local_client ? "Open " + name + " sign-in on Veyra’s computer" : "Continue with " + name;
+    button.textContent = pending && !status.local_client && !byCode ? "Open " + name + " sign-in on Veyra’s computer" : "Continue with " + name;
     button.dataset.message = pending ? "Sign in with " + name + "." : "Use my " + name + " subscription.";
     button.disabled = !open;
   });
-  $$("[data-signin-help]").forEach(help => { help.hidden = !waiting; });
+  $$("[data-signin-help]").forEach(help => {
+    help.hidden = !waiting;
+    help.textContent = byCode
+      ? "Sign in in any browser, on any device. " + service.code_shown_by + " then shows a code to paste here."
+      : "Sign-in opens in a browser on the computer running Veyra. Finish signing in there.";
+  });
+  const forms = [...$$("[data-code-form]")];
+  forms.forEach((form, index) => {
+    const shown = Boolean(linkReady && byCode && index === forms.length - 1);
+    if (form.hidden === shown) form.hidden = !shown;
+    form.querySelector("label").textContent = "Sign-in code from " + (service.code_shown_by || "the sign-in page");
+    form.querySelector("button").disabled = saving.code || !form.elements.code.value.trim();
+    form.elements.code.readOnly = saving.code;
+  });
   const searching = service.web_search !== false;
   const searchSwitch = $("#web-search");
   searchSwitch.setAttribute("aria-checked", String(searching));
@@ -384,6 +459,30 @@ async function send(text, approvalId = null) {
   }
 }
 
+async function sendSignInCode(form) {
+  // The code finishes the sign-in waiting for it and never enters the chat log.
+  const field = form.elements.code;
+  const problem = form.querySelector(".code-problem");
+  const code = field.value.trim();
+  if (!code || saving.code) return;
+  saving.code = true;
+  problem.hidden = true;
+  refresh();
+  try {
+    const response = await fetch("/api/sign-in-code", {method: "POST", headers: headers(true),
+      body: JSON.stringify({code})});
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "Could not send the code.");
+    field.value = "";
+  } catch (error) {
+    problem.textContent = error.message;
+    problem.hidden = false;
+  } finally {
+    saving.code = false;
+    refresh();
+  }
+}
+
 async function stopRequest() {
   if (stopping || !status.busy) return;
   stopping = true;
@@ -448,7 +547,7 @@ $$("[data-api-keys]").forEach(button => button.addEventListener("click", () => o
 async function openApiKeys(provider) {
   settings.open = false;
   $("#api-form").reset();
-  if (provider in {openai: 1, anthropic: 1}) $("#api-provider").value = provider;
+  if (provider in {openai: 1, anthropic: 1, gemini_api: 1}) $("#api-provider").value = provider;
   showKeyForm(false);
   $("#api-summary").textContent = "";
   $("#api-status").textContent = "Loading settings…";

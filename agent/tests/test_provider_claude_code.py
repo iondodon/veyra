@@ -13,12 +13,34 @@ from cancellation import Cancellation, Cancelled, scope
 
 import providers
 from providers import CommandResult, ProviderError, claude_code
-from providers.claude_code import ClaudeCode, REQUEST_FAILED, sign_in_callback
+from providers.claude_code import ClaudeCode, REQUEST_FAILED, code_link, pasted_code
 
-AUTHORIZE = "https://claude.com/cai/oauth/authorize?state=fixture&code_challenge=fixture&redirect_uri="
+STATE = "state-fixture-1234"
+AUTHORIZE = f"https://claude.com/cai/oauth/authorize?code=true&code_challenge=fixture&state={STATE}&redirect_uri="
 LOCAL_URL = AUTHORIZE + "http%3A%2F%2Flocalhost%3A45454%2Fcallback"
-MANUAL_URL = AUTHORIZE + "https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback"
+CODE_PAGE = "https://platform.claude.com/oauth/code/callback"
+CODE_URL = AUTHORIZE + "https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback"
+SHORT_URL = "https://claude.ai/oauth/authorize?1abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ"  # packed, no state
+GOOD_CODE = "good-code-1234#" + STATE
 SIGNED_IN = '{"loggedIn":true,"authMethod":"claude.ai"}'
+
+# Like `claude auth login --claudeai`: hand $BROWSER the link that only finishes on this computer,
+# print the code-page link and a prompt, then read the code. Claude Code itself exchanges it.
+CLAUDE_CODE_LOGIN = f"""echo 'Private diagnostic that must not be shown'
+"$BROWSER" '{LOCAL_URL}'
+echo 'https://evil.example/oauth/authorize?token=private'
+echo "Browser didn't open? Use the url below to sign in (c to copy)"
+echo ''
+printf '\\033]8;;%s\\007{CODE_URL}\\033]8;;\\007\\n' '{CODE_URL}'
+echo ''
+printf 'Paste code here if prompted > '
+read -r code
+printf '%s\\n' "$code" > "$dir/pasted"
+if [ "$code" = "good-code-1234#{STATE}" ]; then
+  echo '{SIGNED_IN}' > "$dir/status"; echo 'Login successful.'; exit 0
+fi
+echo 'Login failed: Request failed with status code 400'; exit 1
+"""
 
 # A stand-in for the claude binary. It records each call (arguments, umask, environment and
 # stdin) and answers from files the test writes into its directory.
@@ -75,7 +97,7 @@ def gone(pid):
     """The process has exited (a zombie waiting for its new parent counts)."""
     try:
         state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except (FileNotFoundError, IndexError):
+    except (FileNotFoundError, ProcessLookupError, IndexError):  # It may exit while being read.
         return True
     return state in ("Z", "X")
 
@@ -140,15 +162,45 @@ class ClaudeCodeTests(unittest.TestCase):
             self.assertEqual(passed["HTTPS_PROXY"], "http://proxy.test:3128")
         self.assertEqual(self.claude_dir.stat().st_mode & 0o777, 0o700)
 
-    def test_binary_is_found_on_path_or_in_local_bin(self):
+    def test_binary_is_the_override_or_veyras_own_copy(self):
         binary = Path(self.env["VEYRA_CLAUDE_BIN"])
-        self.assertEqual(self.client({"PATH": str(binary.parent), "HOME": "/nonexistent"}).binary, str(binary))
-        local = self.root / ".local/bin/claude"
-        local.parent.mkdir(parents=True)
-        local.symlink_to(binary)
-        self.assertEqual(self.client({"PATH": "/nonexistent", "HOME": str(self.root)}).binary, str(binary))
-        with self.assertRaisesRegex(ProviderError, "Claude Code is needed"):
-            self.client({"PATH": "/nonexistent", "HOME": "/nonexistent"})
+        self.assertEqual(self.client().binary, str(binary.resolve()))
+        tools = self.root / "tools"
+        env = {"PATH": str(binary.parent), "HOME": str(self.root)}
+        client = ClaudeCode(self.claude_dir, env, tools)
+        with self.assertRaises(ProviderError) as raised:
+            client.binary  # Claude Code on PATH is not used: Veyra runs its own copy.
+        self.assertTrue(raised.exception.sign_in_required)
+        self.assertEqual(client.missing_client(), "Claude Code")
+        installed = tools / "claude-code/2.1.400/claude"
+        installed.parent.mkdir(parents=True)
+        installed.write_text(binary.read_text())
+        installed.chmod(0o755)
+        (tools / "claude-code/current").write_text("2.1.400\n")
+        self.assertEqual(client.binary, str(installed.resolve()))
+        self.assertIsNone(client.missing_client())
+
+    def test_sign_in_installs_or_updates_claude_code_first(self):
+        tools = self.root / "tools"
+        client = ClaudeCode(self.claude_dir, {"PATH": self.env["PATH"], "HOME": str(self.root)}, tools)
+        cancelled, order = threading.Event(), []
+
+        def ensure(client_kind, folder, *, update, cancelled):
+            order.append((client_kind.name, folder, update))
+            installed = folder / "claude-code/2.1.400/claude"
+            installed.parent.mkdir(parents=True, exist_ok=True)
+            installed.write_text(Path(self.env["VEYRA_CLAUDE_BIN"]).read_text())
+            installed.chmod(0o755)
+            (folder / "claude-code/current").write_text("2.1.400\n")
+            return installed
+
+        with patch.object(claude_code.installs, "ensure", side_effect=ensure):
+            client.login(lambda _url: None, cancelled, timeout=5)  # Already signed in after the install.
+        self.assertEqual(order, [("claude-code", tools, True)])
+        failing = ProviderError("Veyra couldn't download Claude Code, which this subscription needs.")
+        with patch.object(claude_code.installs, "ensure", side_effect=failing), \
+                self.assertRaisesRegex(ProviderError, "couldn't download Claude Code"):
+            client.login(lambda _url: None, cancelled, timeout=5)
 
     def test_only_claude_subscription_authentication_is_accepted(self):
         client = self.client()
@@ -306,8 +358,8 @@ class ClaudeCodeTests(unittest.TestCase):
             worker.start()
             child = self.fake / "reply.1.child"
             deadline = time.monotonic() + 5
-            while not child.exists() and time.monotonic() < deadline:
-                time.sleep(0.02)
+            while not (child.exists() and child.read_text().strip()) and time.monotonic() < deadline:
+                time.sleep(0.02)  # The file exists a moment before the shell writes the id into it.
             stopped_at = time.monotonic()
             job.cancel()
             worker.join(5)
@@ -335,79 +387,123 @@ class ClaudeCodeTests(unittest.TestCase):
 
     def login(self, script, timeout=5, cancelled=None):
         self.write("login.sh", script)
+        self.write("status", '{"loggedIn":false}')
         links = []
         self.client().login(links.append, cancelled or threading.Event(), timeout=timeout)
         return links
 
-    def leftovers(self):
-        return list(self.claude_dir.glob(".veyra-sign-in-*"))
-
-    def test_official_link_is_passed_on_without_raw_cli_output(self):
-        links = self.login(
-            "echo 'Private diagnostic that must not be shown'\n"
-            "echo 'https://evil.example/oauth/authorize?token=private'\n"
-            f"printf '\\033]8;;%s\\007Continue\\033]8;;\\007\\n' '{LOCAL_URL}'\n"
-            "exit 0\n")
-        self.assertEqual(links, [LOCAL_URL])
-        login = next(call for call in self.calls() if b"login" in call["args"])
-        self.assertEqual(self.args(login)[3:], ["auth", "login", "--claudeai"])
-        self.assertEqual(self.leftovers(), [])
-
-    def test_browser_handoff_link_is_used_instead_of_paste_code_link(self):
-        # Like Claude Code: hand the loopback link to $BROWSER, then print a fallback link whose
-        # code Veyra has no way to paste back.
-        client = self.client()
-        self.write("login.sh",
-                   f"\"$BROWSER\" '{LOCAL_URL}'\n"
-                   f"echo \"If the browser didn't open, visit: {MANUAL_URL}\"\n"
-                   "echo 'https://evil.example/oauth/authorize?token=private'\n"
-                   "exit 0\n")
-        links = []
-        client.login(links.append, threading.Event(), timeout=5)
-        self.assertEqual(links, [LOCAL_URL])
-        self.assertEqual(client.env["BROWSER"], "/bin/true")
-        self.assertEqual(self.leftovers(), [])
-
-    def test_paste_code_only_link_fails_clearly_instead_of_waiting(self):
-        started = time.monotonic()
-        with patch.object(claude_code, "MANUAL_LINK_GRACE_SECONDS", 0.2), \
-                self.assertRaisesRegex(ProviderError, "Update Claude Code"):
-            self.login(f"echo '{MANUAL_URL}'\nsleep 60\n", timeout=10)
-        self.assertLess(time.monotonic() - started, 3)
-        self.assertEqual(self.leftovers(), [])
-
-    def test_unfinished_sign_in_is_reported(self):
+    def start_login(self, script, client=None, cancelled=None, timeout=30):
+        """Run a login in the background, like Veyra does. Returns the client, the links it
+        showed, and a list that receives its error, if any."""
+        self.write("login.sh", script)
         self.write("status", '{"loggedIn":false}')
-        with self.assertRaisesRegex(ProviderError, "wasn't completed"):
-            self.login(f"echo '{LOCAL_URL}'\nexit 0\n")
-        with self.assertRaisesRegex(ProviderError, "wasn't completed"):
-            self.login(f"echo '{LOCAL_URL}'\nexit 1\n")
+        client = client or self.client()
+        links, errors, shown = [], [], threading.Event()
 
-    def test_login_timeout_cleans_up_child_and_reports_retry(self):
-        self.write("login.sh", "echo $$ > \"$dir/login.pid\"\nsleep 60\n")
-        with self.assertRaisesRegex(ProviderError, "timed out"):
-            self.client().login(lambda _url: None, threading.Event(), timeout=0.5)
-        self.assertTrue(gone(int((self.fake / "login.pid").read_text())))
-        self.assertEqual(self.leftovers(), [])
-
-    def test_cancel_stops_login_and_its_children_within_a_second(self):
-        self.write("login.sh",
-                   "sleep 60 &\n"
-                   "echo $! > \"$dir/child.pid\"\n"
-                   "echo $$ > \"$dir/login.pid\"\n"
-                   f"echo '{LOCAL_URL}'\n"
-                   "wait\n")
-        cancelled, shown, errors = threading.Event(), threading.Event(), []
-
-        def login():
+        def run():
             try:
-                self.client().login(lambda _url: shown.set(), cancelled, timeout=30)
+                client.login(lambda url: (links.append(url), shown.set()), cancelled or threading.Event(),
+                             timeout=timeout)
             except ProviderError as error:
                 errors.append(str(error))
 
-        thread = threading.Thread(target=login)
+        thread = threading.Thread(target=run, daemon=True)
         thread.start()
-        self.assertTrue(shown.wait(5))
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(client._cancel_login)
+        self.assertTrue(shown.wait(5), "The sign-in link never arrived.")
+        return client, links, errors, thread
+
+    def test_code_page_link_is_shown_and_the_pasted_code_finishes_sign_in(self):
+        client, links, errors, thread = self.start_login(CLAUDE_CODE_LOGIN)
+        self.assertEqual(links, [CODE_URL], "Only the code-page link leaves Claude Code's output.")
+        self.assertEqual(client.code_shown_by, "Claude")
+        client.enter_code("  " + GOOD_CODE + "\n")
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual((self.fake / "pasted").read_text().strip(), GOOD_CODE)
+        login = next(call for call in self.calls() if b"login" in call["args"])
+        self.assertEqual(self.args(login)[3:], ["auth", "login", "--claudeai"])
+        self.assertEqual((login["env"]["CLAUDE_CODE_FULL_SIGN_IN_LINK"], login["env"]["BROWSER"]), ("1", "/bin/true"))
+        with self.assertRaisesRegex(ProviderError, "No Claude sign-in is waiting"):
+            client.enter_code(GOOD_CODE)
+
+    def test_the_code_page_address_works_as_a_code(self):
+        client, _links, errors, thread = self.start_login(CLAUDE_CODE_LOGIN)
+        client.enter_code(f"{CODE_PAGE}?code={GOOD_CODE.partition('#')[0]}&state={STATE}")
+        thread.join(5)
+        self.assertEqual(errors, [])
+        self.assertEqual((self.fake / "pasted").read_text().strip(), GOOD_CODE)
+
+    def test_a_code_from_another_sign_in_is_refused_and_the_sign_in_keeps_waiting(self):
+        client, _links, errors, thread = self.start_login(CLAUDE_CODE_LOGIN)
+        with self.assertRaisesRegex(ProviderError, "belongs to a different Claude sign-in"):
+            client.enter_code("good-code-1234#other-state-5678")
+        for text in ("", "hello", "good-code-1234", "short#" + STATE, "good code#" + STATE, "x" * 5000,
+                     "https://evil.example/oauth/code/callback?code=good-code-1234&state=" + STATE):
+            with self.assertRaisesRegex(ProviderError, "isn't a Claude sign-in code"):
+                client.enter_code(text)
+        self.assertTrue(thread.is_alive())
+        self.assertFalse((self.fake / "pasted").exists())
+        client.enter_code(GOOD_CODE)
+        thread.join(5)
+        self.assertEqual(errors, [])
+
+    def test_a_packed_link_without_its_state_still_takes_the_code(self):
+        # Newer Claude Code may shorten the printed link so it carries no state to compare.
+        script = CLAUDE_CODE_LOGIN.replace(CODE_URL, SHORT_URL)
+        client, links, errors, thread = self.start_login(script.replace(f'"good-code-1234#{STATE}"', '"good-code-1234#anything-goes"'))
+        self.assertEqual(links, [SHORT_URL])
+        client.enter_code("good-code-1234#anything-goes")
+        thread.join(5)
+        self.assertEqual(errors, [])
+
+    def test_a_code_claude_rejects_is_reported(self):
+        client, _links, errors, thread = self.start_login(CLAUDE_CODE_LOGIN)
+        client.enter_code("expired-code-1234#" + STATE)
+        thread.join(5)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("wasn't completed. Check that you pasted the newest code.", errors[0])
+        self.assertNotIn("status code 400", errors[0], "Claude Code's own output stays private.")
+
+    def test_a_prompt_without_a_usable_link_fails_fast_instead_of_waiting(self):
+        started = time.monotonic()
+        with patch.object(claude_code, "NO_LINK_SECONDS", 0.2), \
+                self.assertRaisesRegex(ProviderError, "didn't show a sign-in link that Veyra can use"):
+            self.login(f"echo 'Visit {LOCAL_URL}'\nprintf 'Paste code here if prompted > '\nsleep 60\n", timeout=10)
+        self.assertLess(time.monotonic() - started, 3)
+
+    def test_a_saved_login_that_works_needs_no_sign_in(self):
+        self.write("login.sh", "echo 'must not run' > \"$dir/ran\"\n")
+        links = []
+        self.client().login(links.append, threading.Event(), timeout=5)
+        self.assertEqual(links, [])
+        self.assertFalse((self.fake / "ran").exists())
+
+    def test_ending_without_a_link_is_a_failure(self):
+        with self.assertRaisesRegex(ProviderError, "didn't show a sign-in link"):
+            self.login("echo 'Already logged in.'\nexit 0\n")
+        with self.assertRaisesRegex(ProviderError, "didn't show a sign-in link"):
+            self.login("echo 'Private diagnostic'\nexit 0\n")
+        with self.assertRaisesRegex(ProviderError, "didn't show a sign-in link"):
+            self.login("exit 1\n")
+
+    def test_login_timeout_cleans_up_child_and_reports_retry(self):
+        self.write("login.sh", "echo $$ > \"$dir/login.pid\"\nsleep 60\n")
+        self.write("status", '{"loggedIn":false}')
+        with self.assertRaisesRegex(ProviderError, "timed out"):
+            self.client().login(lambda _url: None, threading.Event(), timeout=0.5)
+        self.assertTrue(gone(int((self.fake / "login.pid").read_text())))
+
+    def test_cancel_stops_login_and_its_children_within_a_second(self):
+        cancelled = threading.Event()
+        client, _links, errors, thread = self.start_login(
+            "sleep 60 &\n"
+            "echo $! > \"$dir/child.pid\"\n"
+            "echo $$ > \"$dir/login.pid\"\n"
+            f"echo '{CODE_URL}'\n"
+            "wait\n", cancelled=cancelled)
         started = time.monotonic()
         cancelled.set()
         thread.join(5)
@@ -419,42 +515,47 @@ class ClaudeCodeTests(unittest.TestCase):
             while not gone(pid) and time.monotonic() < deadline:
                 time.sleep(0.05)
             self.assertTrue(gone(pid), name)
-        self.assertEqual(self.leftovers(), [])
+        with self.assertRaisesRegex(ProviderError, "No Claude sign-in is waiting"):
+            client.enter_code(GOOD_CODE)
 
     def test_logout_ends_a_running_login(self):
-        self.write("login.sh", f"echo '{LOCAL_URL}'\nsleep 60\n")
-        client, shown, errors = self.client(), threading.Event(), []
-
-        def login():
-            try:
-                client.login(lambda _url: shown.set(), threading.Event(), timeout=30)
-            except ProviderError as error:
-                errors.append(str(error))
-
-        thread = threading.Thread(target=login)
-        thread.start()
-        self.assertTrue(shown.wait(5))
+        client, _links, errors, thread = self.start_login(f"echo '{CODE_URL}'\nsleep 60\n")
         self.assertEqual(client.logout(), "Signed out of Claude.")
         thread.join(5)
         self.assertFalse(thread.is_alive())
         self.assertEqual(errors, ["Claude sign-in cancelled."])
 
-    def test_only_links_that_finish_through_the_local_callback_are_usable(self):
-        self.assertEqual(sign_in_callback(LOCAL_URL), "local")
-        self.assertEqual(sign_in_callback(AUTHORIZE + "http%3A%2F%2F127.0.0.1%3A45454%2Fcallback"), "local")
-        self.assertEqual(sign_in_callback(LOCAL_URL.replace("claude.com/cai", "claude.ai")), "local")
-        self.assertEqual(sign_in_callback(MANUAL_URL), "manual")
-        self.assertEqual(sign_in_callback(AUTHORIZE + "https%3A%2F%2Flocalhost%3A45454%2Fcallback"), "manual")
-        self.assertEqual(sign_in_callback(AUTHORIZE + "http%3A%2F%2Flocalhost%2Fcallback"), "manual")
-        for url in (LOCAL_URL.replace("claude.com", "evil.example"),
-                    LOCAL_URL.replace("https://", "http://"),
-                    LOCAL_URL.replace("claude.com", "user@claude.com"),
-                    LOCAL_URL.replace("claude.com", "claude.com:8443"),
-                    LOCAL_URL.replace("/cai/oauth/authorize", "/oauth/other"),
-                    "https://claude.com/cai/oauth/authorize?state=fixture",
-                    LOCAL_URL + "&redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcallback"):
-            self.assertIsNone(sign_in_callback(url), url)
+    def test_only_links_to_claudes_code_page_are_shown(self):
+        self.assertEqual(code_link(CODE_URL), STATE)
+        self.assertEqual(code_link(CODE_URL.replace("claude.com/cai", "claude.ai")), STATE)
+        self.assertEqual(code_link(CODE_URL.replace("platform.claude.com", "console.anthropic.com")), STATE)
+        self.assertEqual(code_link(SHORT_URL), "")
+        self.assertEqual(code_link(SHORT_URL + "&lang=en"), "")
+        for url in (LOCAL_URL,
+                    CODE_URL.replace("claude.com", "evil.example"),
+                    CODE_URL.replace("https://", "http://"),
+                    CODE_URL.replace("claude.com", "user@claude.com"),
+                    CODE_URL.replace("claude.com", "claude.com:8443"),
+                    CODE_URL.replace("/cai/oauth/authorize", "/oauth/other"),
+                    CODE_URL.replace("state=" + STATE, "state=short"),
+                    CODE_URL + "&state=" + STATE,
+                    CODE_URL + "&redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcallback",
+                    CODE_URL + "#fragment",
+                    SHORT_URL.replace("claude.ai", "claude.com"),
+                    SHORT_URL[:-2],
+                    "https://claude.ai/oauth/authorize?" + "a" * 43 + "#x"):
+            self.assertIsNone(code_link(url), url)
 
+    def test_pasted_codes_are_read_from_the_code_or_its_page(self):
+        self.assertEqual(pasted_code(" " + GOOD_CODE + "\n"), GOOD_CODE)
+        self.assertEqual(pasted_code(f"{CODE_PAGE}?code=good-code-1234&state={STATE}"), GOOD_CODE)
+        self.assertEqual(pasted_code("https://console.anthropic.com/oauth/code/callback?code=good-code-1234&state="
+                                     + STATE), GOOD_CODE)
+        for text in (None, 5, "", GOOD_CODE.replace("#", ""), "good\x00code#" + STATE, "good code-1234#" + STATE,
+                     "good-code-1234#" + STATE + "\nsecond line", "a" * 3000 + "#" + STATE,
+                     f"{CODE_PAGE}?code=good-code-1234", f"{CODE_PAGE}?code=a&code=b&state={STATE}",
+                     f"https://evil.example/?code=good-code-1234&state={STATE}"):
+            self.assertIsNone(pasted_code(text), text)
 
 if __name__ == "__main__":
     unittest.main()

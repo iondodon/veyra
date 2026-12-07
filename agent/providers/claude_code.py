@@ -1,6 +1,8 @@
 """The Claude subscription, through the official Claude Code client.
 
-Claude Code owns sign-in and token refresh, in its own config directory. Its customizations and
+Claude Code owns sign-in and token refresh, in its own config directory. Sign-in works from any
+device: Veyra shows the link whose last page displays a code, and passes the code the owner pastes
+back to Claude Code. Its customizations and
 MCP servers are off, and so are its tools, except WebSearch when web search is on: that search runs
 at Anthropic under the subscription. It proposes commands as structured data, and Veyra's approval
 loop is the only thing that runs them. API billing is never used.
@@ -10,33 +12,21 @@ chat, which kills Claude Code and everything it started.
 """
 
 import json
-import os
 from pathlib import Path
 import re
-import selectors
-import shlex
-import shutil
-import signal
 import subprocess
-import tempfile
-import threading
-import time
 from urllib.parse import parse_qs, urlsplit
 import uuid
 
 from cancellation import current, kill_group
 
-from . import Call, Conversation, ProviderError, Turn, web_search
+from . import Call, Conversation, ProviderError, Turn, installs, web_search
+from .code_sign_in import CodeSignIn, stop
 
 DEFAULT_MODEL = "sonnet"
 LOGIN_HELP = "Choose Continue with Claude to sign in with your Claude subscription."
 REQUEST_FAILED = ("Claude couldn't complete that request. Check your subscription access and usage "
                   "limits, or try signing in again. API billing was not used.")
-SIGN_IN_URL = r"https://[^\s\x00-\x20\x7f]+"
-# Claude Code hands its browser the link first, then prints a paste-a-code fallback. If only the
-# fallback appears, fail clearly instead of waiting out the timeout.
-MANUAL_LINK_GRACE_SECONDS = 15
-POLL_SECONDS = 0.25
 MAX_COMMANDS = 32
 MAX_COMMAND_LENGTH = 20000
 # Each search and the final structured reply take a step of Claude Code's loop.
@@ -74,74 +64,108 @@ TOOLS_NOTE = {
 }
 
 
-def sign_in_callback(url):
-    """Classify an official Claude authorization link by where it returns the code.
+# Sign-in -------------------------------------------------------------------------------
+# `claude auth login` hands $BROWSER a link that only finishes on this computer, and prints one
+# whose last page shows a code, "code#state", which it then reads from its input. Veyra shows the
+# printed link, so the owner can sign in on any device, and writes the pasted code back.
+CODE_PAGES = ("https://platform.claude.com/oauth/code/callback",
+              "https://console.anthropic.com/oauth/code/callback")
+CODE_PART = re.compile(r"[A-Za-z0-9._~+/=-]{8,2048}")
+STATE_PART = re.compile(r"[A-Za-z0-9._~-]{8,512}")
+# Claude Code may print that link packed, as https://claude.ai/oauth/authorize?<packed>, without
+# its redirect and state (it packs no other link). The environment asks for the full link.
+PACKED = re.compile(r"[A-Za-z0-9_-]{44,64}(?:&[^\s#]*)?")
+CODE_PROMPT = "Paste code here"
+NO_LINK_SECONDS = 5         # a prompt for the code without a usable link before it: stop
+SIGN_IN_SECONDS = 15 * 60   # time to sign in on another device and paste the code
+NO_LINK = ("Claude Code didn't show a sign-in link that Veyra can use. Try again in a moment; if it "
+           "keeps happening, this Claude Code version needs a Veyra update. ")
+NOT_A_CODE = "That isn't a Claude sign-in code. Copy the whole code Claude showed, including the #, and paste it again."
 
-    "local": Claude Code's loopback server receives the code, so sign-in finishes in the browser
-    on the Veyra computer. "manual": the browser shows a code to paste into Claude Code, which a
-    background sign-in can't accept. None: not an official authorization link.
+
+def code_link(url):
+    """What a link ``claude auth login`` printed says about its code page.
+
+    The state the code will carry; "" for a packed link, which leaves the state out; None for any
+    other link, such as the one that only finishes on this computer.
     """
     try:
-        parsed = urlsplit(url)
-        if (parsed.scheme != "https" or parsed.hostname not in ("claude.com", "claude.ai")
-                or parsed.port is not None or parsed.username or parsed.password
-                or parsed.path not in ("/cai/oauth/authorize", "/oauth/authorize")):
+        parts = urlsplit(url)
+        if (parts.scheme != "https" or parts.hostname not in ("claude.com", "claude.ai") or parts.port
+                or parts.username or parts.password or parts.fragment
+                or parts.path not in ("/cai/oauth/authorize", "/oauth/authorize")):
             return None
-        redirects = parse_qs(parsed.query).get("redirect_uri", [])
-        if len(redirects) != 1:
+        if parts.hostname == "claude.ai" and parts.path == "/oauth/authorize" and PACKED.fullmatch(parts.query):
+            return ""
+        query = parse_qs(parts.query)
+        if query.get("redirect_uri", [None])[0] not in CODE_PAGES or len(query["redirect_uri"]) != 1:
             return None
-        redirect = urlsplit(redirects[0])
-        if (redirect.scheme == "http" and redirect.hostname in ("localhost", "127.0.0.1")
-                and redirect.port and redirect.path == "/callback"):
-            return "local"
+        states = query.get("state", [])
+        return states[0] if len(states) == 1 and STATE_PART.fullmatch(states[0]) else None
     except ValueError:
         return None
-    return "manual"
 
 
-def find_binary(env):
-    binary = env.get("VEYRA_CLAUDE_BIN") or shutil.which("claude", path=env.get("PATH", ""))
-    if not binary and env.get("HOME"):
-        candidate = Path(env["HOME"]) / ".local/bin/claude"
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            binary = str(candidate)
-    if not binary:
-        raise ProviderError("Claude Code is needed for Claude subscription access. "
-                            "Install it using the instructions in Veyra's README, then try again.")
-    return str(Path(binary).expanduser().resolve())
+def pasted_code(text):
+    """The "code#state" Claude's code page showed, from the code itself or the page's address."""
+    if not isinstance(text, str) or len(text) > 4096 or re.search(r"[\s\x00-\x1f\x7f]", text.strip()):
+        return None
+    text = text.strip()
+    if text.startswith(tuple(page + "?" for page in CODE_PAGES)):
+        query = parse_qs(urlsplit(text).query)
+        codes, states = query.get("code", []), query.get("state", [])
+        if len(codes) != 1 or len(states) != 1:
+            return None
+        code, state = codes[0], states[0]
+    else:
+        code, hash_, state = text.partition("#")
+        if not hash_:
+            return None
+    return f"{code}#{state}" if CODE_PART.fullmatch(code) and STATE_PART.fullmatch(state) else None
 
 
-def stop(process):
-    """End a process started in its own session, and the rest of its process group, within a second."""
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
-        pass
-    try:
-        process.wait(timeout=0.5)
-    except subprocess.TimeoutExpired:
-        pass
-    try:
-        os.killpg(process.pid, signal.SIGKILL)  # Whatever ignored SIGTERM or was left behind.
-    except (ProcessLookupError, PermissionError):
-        pass
-    process.wait()
+def read_code(text):
+    """What to write back for a pasted Claude code, and the state it carries."""
+    code = pasted_code(text)
+    return None if code is None else (code, code.partition("#")[2])
 
 
 class ClaudeCode:
-    """Claude Code with a private config directory and a filtered environment."""
+    """Claude Code with a private config directory and a filtered environment.
 
-    def __init__(self, claude_dir, env):
-        self.binary = find_binary(env)
+    The binary is ``VEYRA_CLAUDE_BIN`` when set, else Veyra's own copy in ``tools_dir``, which
+    sign-in downloads when it's missing and updates when there's a newer stable release.
+    """
+
+    code_shown_by = "Claude"  # sign-in works from any device and ends with a code that Claude shows
+
+    def __init__(self, claude_dir, env, tools_dir=None):
+        self.override = env.get("VEYRA_CLAUDE_BIN") or None
+        self.tools_dir = tools_dir
         self.directory = Path(claude_dir).expanduser().resolve()
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.directory.chmod(0o700)
         self.env = {name: env[name] for name in PASSED_ENVIRONMENT if name in env}
+        # BROWSER: the link that only finishes on this computer opens nowhere.
         self.env.update(CLAUDE_CONFIG_DIR=str(self.directory), CLAUDE_CODE_SAFE_MODE="1",
-                        BROWSER="/bin/true", NO_COLOR="1", TERM="dumb", DISABLE_AUTOUPDATER="1")
-        self._lock = threading.Lock()
-        self._login = None                    # the running `auth login` process
-        self._stop_login = threading.Event()  # set by logout()
+                        BROWSER="/bin/true", NO_COLOR="1", TERM="dumb", DISABLE_AUTOUPDATER="1",
+                        DISABLE_UPDATES="1", CLAUDE_CODE_FULL_SIGN_IN_LINK="1")
+        self._sign_in = CodeSignIn("Claude", LOGIN_HELP, read_code, NOT_A_CODE)
+
+    @property
+    def binary(self):
+        if self.override:
+            return str(Path(self.override).expanduser().resolve())
+        installed = installs.current(installs.CLAUDE_CODE, self.tools_dir) if self.tools_dir else None
+        if installed is None:
+            raise ProviderError("Claude Code isn't installed yet. " + LOGIN_HELP, sign_in_required=True)
+        return str(installed)
+
+    def missing_client(self):
+        """The client sign-in has to download first, or None."""
+        if self.override or not self.tools_dir or installs.current(installs.CLAUDE_CODE, self.tools_dir):
+            return None
+        return installs.CLAUDE_CODE.label
 
     def command(self, *args):
         return [self.binary, "--safe-mode", "--setting-sources", "", *args]
@@ -168,7 +192,7 @@ class ClaudeCode:
             result = self.run(["auth", "status", "--json"])
             status = json.loads(result.stdout)
         except (OSError, ValueError, subprocess.TimeoutExpired):
-            raise ProviderError("Couldn't check Claude sign-in. Install or update Claude Code and try again.") from None
+            raise ProviderError("Couldn't check Claude sign-in. Sign in again to reinstall Claude Code.") from None
         return (result.returncode == 0 and isinstance(status, dict)
                 and status.get("loggedIn") is True and status.get("authMethod") == "claude.ai")
 
@@ -177,9 +201,11 @@ class ClaudeCode:
             raise ProviderError(LOGIN_HELP, sign_in_required=True)
 
     def logout(self):
-        self._cancel_login()
+        self._sign_in.cancel()
         try:
             result = self.run(["auth", "logout"])
+        except ProviderError:
+            return "Signed out of Claude."  # Not installed, so there is no login to remove.
         except (OSError, subprocess.TimeoutExpired):
             result = None
         if result is None or result.returncode != 0:
@@ -187,108 +213,34 @@ class ClaudeCode:
         return "Signed out of Claude."
 
     def _cancel_login(self):
-        with self._lock:
-            self._stop_login.set()
-            process = self._login
-        if process is not None:
-            stop(process)
+        self._sign_in.cancel()
 
-    def login(self, on_url, cancelled, timeout=300):
-        """Run `claude auth login` and pass on the link that finishes on this computer.
+    def enter_code(self, text):
+        """Pass the code Claude's page showed (or the page's address) to the waiting sign-in."""
+        self._sign_in.enter(text)
+
+    def login(self, on_url, cancelled, timeout=SIGN_IN_SECONDS):
+        """Install or update Claude Code, then run `claude auth login`: show its link through
+        ``on_url`` and finish with the code ``enter_code`` receives.
 
         Blocks until Claude Code is signed in; raises ProviderError otherwise. Setting
         ``cancelled`` ends the login and its processes within a second.
         """
-        self._stop_login.clear()
-
-        def check():
-            if cancelled.is_set() or self._stop_login.is_set():
-                raise ProviderError("Claude sign-in cancelled.")
-
-        announced = set()
-        manual_seen_at = None
-
-        def offer(url):
-            nonlocal manual_seen_at
-            kind = sign_in_callback(url)
-            if kind == "manual" and manual_seen_at is None:
-                manual_seen_at = time.monotonic()
-            if kind == "local" and url not in announced:
-                announced.add(url)
-                check()
-                on_url(url)
-
-        process = capture = None
-        try:
-            # Claude Code passes its loopback-callback link to $BROWSER. A private script records
-            # it, so Veyra can show it instead of a browser opening wherever Veyra runs.
-            capture = tempfile.TemporaryDirectory(dir=self.directory, prefix=".veyra-sign-in-",
-                                                  ignore_cleanup_errors=True)
-            handoff = Path(capture.name) / "urls"
-            opener = Path(capture.name) / "open-sign-in"
-            descriptor = os.open(opener, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o700)
-            with os.fdopen(descriptor, "w", encoding="utf-8") as script:
-                script.write("#!/bin/sh\nprintf '%s\\n' \"$@\" >> " + shlex.quote(str(handoff)) + "\n")
-            with self._lock:
-                check()
-                process = subprocess.Popen(
-                    self.command("auth", "login", "--claudeai"), env={**self.env, "BROWSER": str(opener)},
-                    cwd=self.directory, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT, umask=0o077, start_new_session=True)
-                self._login = process
-            deadline = time.monotonic() + timeout
-            pending = ""
-            with selectors.DefaultSelector() as selector:
-                selector.register(process.stdout, selectors.EVENT_READ)
-                while time.monotonic() < deadline:
-                    check()
-                    try:
-                        with open(handoff, "rb") as handed:
-                            received = handed.read(65536).decode("utf-8", "replace")
-                    except FileNotFoundError:
-                        received = ""
-                    # Skip a last line the opener may still be writing.
-                    for line in received[:received.rfind("\n") + 1].splitlines():
-                        if re.fullmatch(SIGN_IN_URL, line.strip()):
-                            offer(line.strip())
-                    if (not announced and manual_seen_at is not None
-                            and time.monotonic() - manual_seen_at >= MANUAL_LINK_GRACE_SECONDS):
-                        raise ProviderError("Claude Code didn't provide a sign-in link that Veyra can "
-                                            "complete. Update Claude Code and try again. " + LOGIN_HELP)
-                    if not selector.select(timeout=min(POLL_SECONDS, max(0, deadline - time.monotonic()))):
-                        continue
-                    chunk = os.read(process.stdout.fileno(), 4096)
-                    if not chunk:
-                        break
-                    pending = (pending + chunk.decode("utf-8", "replace"))[-32768:]
-                    # Claude Code prints OSC hyperlinks as well as plain links. Only complete
-                    # authorization links are passed on, never its other output.
-                    for match in re.finditer(SIGN_IN_URL + r"(?=[\s\x00-\x20\x7f])", pending):
-                        offer(match[0])
-            while process.poll() is None:
-                check()
-                if time.monotonic() >= deadline:
-                    break
-                try:
-                    process.wait(timeout=POLL_SECONDS)
-                except subprocess.TimeoutExpired:
-                    pass
-            check()
-            if process.poll() is None:
-                raise ProviderError("Claude sign-in timed out. " + LOGIN_HELP)
-            if process.returncode != 0 or not self.signed_in():
-                raise ProviderError("Claude sign-in wasn't completed. " + LOGIN_HELP)
-        except (OSError, subprocess.SubprocessError):
-            raise ProviderError("Claude sign-in couldn't finish. " + LOGIN_HELP) from None
-        finally:
-            if process is not None:
-                stop(process)
-                process.stdout.close()
-                with self._lock:
-                    if self._login is process:
-                        self._login = None
-            if capture is not None:
-                capture.cleanup()
+        if not self.override and self.tools_dir:
+            installs.ensure(installs.CLAUDE_CODE, self.tools_dir, update=True, cancelled=cancelled)
+        if cancelled.is_set():
+            raise ProviderError("Claude sign-in cancelled.")
+        if self.signed_in():
+            return  # A saved login that still works: nothing to ask.
+        status = self._sign_in.run(
+            self.command("auth", "login", "--claudeai"), env=self.env, cwd=self.directory, on_url=on_url,
+            cancelled=cancelled, timeout=timeout, link_state=code_link,
+            prompt=CODE_PROMPT, no_link_seconds=NO_LINK_SECONDS, no_link=NO_LINK)
+        if status is None:
+            raise ProviderError(NO_LINK + LOGIN_HELP)
+        if status != 0 or not self.signed_in():
+            raise ProviderError("Claude sign-in wasn't completed. Check that you pasted the newest code. "
+                                + LOGIN_HELP)
 
 
 class ClaudeSubscription(Conversation):
@@ -323,7 +275,8 @@ class ClaudeSubscription(Conversation):
             result = self.client.run(args, timeout=None,
                                      stdin_text=json.dumps({"conversation": history}, ensure_ascii=False))
         except OSError:
-            raise ProviderError("Claude Code couldn't start. Install or update it, then try again.") from None
+            raise ProviderError("Claude Code couldn't start. Sign in again to reinstall it.",
+                                sign_in_required=True) from None
         try:
             events = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
             if not all(isinstance(event, dict) for event in events):

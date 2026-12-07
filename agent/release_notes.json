@@ -1,6 +1,6 @@
 {
-  "summary": "You can now stop a request while Veyra works on it, and replies no longer have a time limit.",
-  "instructions": "Send something that takes a while. While Veyra works, the Send button becomes Stop and the line above the message box shows how long it has been working. Choose Stop to end the request at once: a model request or a running command ends, nothing more runs for it, and a short note says it was stopped. The model never sees the stopped reply or command output; send a new message when you're ready. Claude subscription replies no longer stop on their own after a few minutes; they take as long as they need until you stop them.",
+  "summary": "Veyra can now use your Gemini subscription or the Gemini API, and Claude and Gemini sign-in work from any device, including your phone.",
+  "instructions": "Open Settings and choose Gemini subscription, or say \"Use my Gemini subscription\". The first time, Veyra downloads Google's official Antigravity CLI and checks it, so the link takes a minute or two to appear. Choose Continue with Gemini, sign in with your Google account in any browser, then paste the code Google shows into the sign-in code box in the chat and choose Finish sign-in. Claude works the same way: choose Continue with Claude and paste the code Claude shows; Veyra now downloads and updates Claude Code itself. For the Gemini API, save GEMINI_API_KEY under Settings → API keys on the computer running Veyra, then choose Gemini API. Ask something current, such as today's news: the reply lists its sources, and Gemini replies also show Google Search suggestions.",
   "links": [
     {
       "label": "Chat",

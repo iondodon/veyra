@@ -149,6 +149,21 @@ class Response:
         finally:
             self.close()
 
+    def chunks(self, size=1024 * 1024):
+        """Yield the body in pieces, for downloads too large to hold in memory."""
+        try:
+            while True:
+                try:
+                    chunk = self._raw.read(size)
+                except (OSError, HTTPException, ValueError):
+                    raise _broken() from None
+                if not chunk:
+                    current().check()  # A download cut short by Stop is not complete.
+                    return
+                yield chunk
+        finally:
+            self.close()
+
     def close(self):
         try:
             self._raw.close()

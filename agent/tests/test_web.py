@@ -106,7 +106,7 @@ class Chat(WebTest):
     def test_initial_status_has_no_service(self):
         status = self.events()["status"]
         self.assertEqual(status["service"], {"provider": None, "model": None, "connected": False, "sign_in_url": None,
-                                             "web_search": True})
+                                             "code_shown_by": None, "web_search": True})
         self.assertTrue(status["ready"])
         self.assertTrue(status["local_client"])
 
@@ -238,12 +238,30 @@ class NetworkAccess(WebTest):
                                     headers={"Origin": "http://evil.example"})
         self.assertEqual(status, 403)
 
-    def test_sign_in_links_only_reach_this_computer(self):
-        self.say("Use my Claude subscription.")
+    def test_host_browser_sign_in_links_only_reach_this_computer(self):
+        self.say("Use my ChatGPT subscription.")
         wait_for(lambda: self.app.conversation.status["sign_in_url"])
-        self.assertEqual(self.events()["status"]["service"]["sign_in_url"], "https://sign-in.example/claude")
+        self.assertEqual(self.events()["status"]["service"]["sign_in_url"], "https://sign-in.example/chatgpt")
         remote = self.events(host=NETWORK_HOST, password="veyra")["status"]["service"]
         self.assertIsNone(remote["sign_in_url"])
+
+    def test_claude_sign_in_finishes_from_another_device_with_a_pasted_code(self):
+        self.say("Use my Claude subscription.")
+        wait_for(lambda: self.app.conversation.status["sign_in_url"])
+        remote = dict(host=NETWORK_HOST, password="veyra")
+        service = self.events(**remote)["status"]["service"]
+        self.assertEqual((service["sign_in_url"], service["code_shown_by"]), ("https://sign-in.example/claude", "Claude"))
+        for body in ({}, {"code": ""}, {"code": 5}, {"code": "x" * 4097}):
+            self.assertEqual(self.request("POST", "/api/sign-in-code", body, **remote)[0], 400)
+        status, result, _ = self.request("POST", "/api/sign-in-code", {"code": "nonsense"}, **remote)
+        self.assertEqual(status, 409)
+        self.assertIn("isn't a Claude sign-in code", result["error"])
+        self.assertEqual(self.request("POST", "/api/sign-in-code", {"code": "good-code#state-1234"}, **remote)[0], 200)
+        wait_for(lambda: self.app.conversation.status["connected"])
+        self.assertNotIn("good-code", json.dumps(self.events()), "Codes never enter the chat log.")
+        status, result, _ = self.request("POST", "/api/sign-in-code", {"code": "good-code#state-1234"}, **remote)
+        self.assertEqual(status, 409)
+        self.assertIn("No sign-in is waiting", result["error"])
 
     def test_api_keys_are_saved_only_from_this_computer(self):
         body = {"provider": "openai", "key": "sk-test-openai-123"}
@@ -253,6 +271,7 @@ class NetworkAccess(WebTest):
         keys = self.request("GET", "/api/keys")[1]
         self.assertTrue(keys["can_save_keys"])
         self.assertEqual(keys["keys"][0], {"provider": "openai", "key_name": "OPENAI_API_KEY", "saved": True})
+        self.assertEqual([key["key_name"] for key in keys["keys"]], ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"])
         self.assertNotIn("sk-test", json.dumps(keys))
         self.assertNotIn("sk-test", json.dumps(self.events()))
         self.assertEqual(self.request("POST", "/api/keys", {"provider": "openai", "key": "has space"})[0], 400)
