@@ -204,6 +204,8 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 .menu [role=switch]{position:relative;padding-right:68px}
 .menu [role=switch]::after{content:"";position:absolute;right:12px;top:50%;width:40px;height:24px;margin-top:-12px;border-radius:12px;background:radial-gradient(circle at 12px 50%,var(--paper) 0 8px,transparent 8.5px),var(--control)}
 .menu [role=switch][aria-checked=true]::after{background:radial-gradient(circle at 28px 50%,var(--paper) 0 8px,transparent 8.5px),var(--jade-ink)}
+.menu [role=switch][aria-disabled=true]{opacity:.45;cursor:progress}
+#web-search-error{color:var(--rust)}
 .menu button.danger{color:var(--rust)}
 .menu button.danger:hover:not(:disabled){background:var(--rust-wash)}
 

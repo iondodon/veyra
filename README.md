@@ -30,8 +30,8 @@ it, and commits the next version. The new version starts automatically and tells
 
 Web search is on for every service. When a question needs current information, the service searches the
 web itself, and the sources appear under the reply. The OpenAI, Anthropic and Gemini APIs bill searches
-separately. Replies grounded in Google Search also show Google's search suggestions. Turn it off in
-**Settings → Web search** or with `/search off`.
+separately. Replies grounded in Google Search also show Google's search suggestions. Turn it off with
+the **Web search** switch in Settings, or with `/search off`.
 
 Replies have no time limit. While Veyra works, **Stop** replaces **Send** and ends the request at once:
 the model request or the running command stops, nothing more runs for it, and the model never sees the

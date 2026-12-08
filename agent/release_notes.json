@@ -1,6 +1,6 @@
 {
-  "summary": "Claude and Gemini sign-in now show what Veyra is doing until the link is ready, including how far the official client's download has got.",
-  "instructions": "Choose Continue with Claude or Continue with Gemini. Until the sign-in link is ready, a dimmed Continue button waits in its place with a line under it, such as \"Downloading Claude Code: 48 of 144 MB\", then \"Starting Claude sign-in…\". The first sign-in downloads the official client and takes about a minute; later ones show the same line briefly, and again during a download whenever a newer client version is out. When the link is ready the button turns dark and the sign-in code box appears.",
+  "summary": "Settings \u2192 Web search is now a simple on/off switch. Flipping it saves at once and adds nothing to the chat.",
+  "instructions": "Open Settings and find Web search. Flip the Search the web switch with the mouse, or with Space or Enter: it saves at once, adds nothing to the chat, keeps Settings open and stays the same after Veyra restarts. Changing it starts a new conversation with the model; the chat stays on screen. While Veyra is working or a command request waits for your answer, the switch is dimmed with a short line saying why. /search on and /search off still work, and the switch follows them in every open tab. To check it, turn the switch off, close and reopen Settings, and see that it still says Off. If a save fails, the switch stays as it was and a short error appears under it.",
   "links": [
     {
       "label": "Chat",

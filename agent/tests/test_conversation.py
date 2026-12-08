@@ -524,6 +524,29 @@ class WebSearch(ConversationTest):
         self.assertIsNot(self.store.setting("web_search"), False)
         self.assertEqual(self.world.provider.forgotten, 0)
 
+    def test_the_settings_switch_changes_search_without_a_chat_message(self):
+        self.connect_api()
+        posted, forgotten = len(self.events), self.world.provider.forgotten
+        self.assertIsNone(self.conversation.switch_search(False))
+        self.assertIs(self.store.setting("web_search"), False)
+        self.assertIs(self.conversation.status["web_search"], False)
+        self.assertEqual(self.world.provider.forgotten, forgotten + 1)  # The model starts a new conversation.
+        self.assertIsNone(self.conversation.switch_search(False))
+        self.assertEqual(self.world.provider.forgotten, forgotten + 1)  # Unchanged: nothing to start over.
+        self.assertEqual(len(self.events), posted)
+        self.say("Hello")
+        self.assertEqual(self.world.provider.searching, [False])
+
+    def test_the_settings_switch_waits_for_a_pending_command_request(self):
+        self.connect_api()
+        self.world.replies[:] = [Reply("Let me look.", ["ls"])]
+        self.say("What's here?")
+        forgotten = self.world.provider.forgotten
+        self.assertIn("pending command request", self.conversation.switch_search(False))
+        self.assertIsNot(self.store.setting("web_search"), False)
+        self.assertEqual(self.world.provider.forgotten, forgotten)
+        self.assertIsNone(self.conversation.switch_search(True))  # Already on: nothing to change.
+
     def test_sources_travel_with_the_reply(self):
         self.connect_api()
         found = providers.web_search.Search(searches=2, failures=1, sources=[

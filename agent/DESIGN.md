@@ -70,6 +70,12 @@ logo, the running version and the connection. If a second page is ever added, gi
 links, with the current page underlined in evergreen. Settings open as a drawer from the right (a
 bottom sheet on phones).
 
+On/off settings are switches that save as soon as they flip: no Save button, nothing added to the
+log. The track sits on the right and fills jade ink when on; a small line under the name says On or
+Off. While a switch saves it dims but keeps focus. When it can't change yet (Veyra is working, or a
+command request waits), it dims with a moss line saying why. A failed save leaves it as it was, with
+a short rust line under it.
+
 ## Sign-in and sources
 
 - **Sign-in by code.** When a sign-in link works on any device (Claude, Gemini), the setup entry keeps

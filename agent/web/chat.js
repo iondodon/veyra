@@ -25,7 +25,8 @@ let notice = "";
 let authorization = "";     // Set after a password change, so this tab stays signed in.
 let polling = Promise.resolve();
 let stopping = false;       // A Stop request is on its way.
-const saving = {message: false, password: false, key: false, code: false};
+const saving = {message: false, password: false, key: false, code: false, search: false};
+let searchSaves = 0;        // Web search switch saves, so status fetched before one can't flip it back.
 
 // The log -------------------------------------------------------------------------------
 
@@ -305,7 +306,7 @@ syncViewport();
 // Status and controls -------------------------------------------------------------------
 
 window.VeyraUpdates.configure({poll: false, canReload: () =>
-  !settings.open && !input.value && !saving.message && !saving.password && !saving.key && !saving.code
+  !settings.open && !input.value && !saving.message && !saving.password && !saving.key && !saving.code && !saving.search
   && ![...$$("[data-code-form] input")].some(field => field.value)});
 window.addEventListener("veyra:update", refresh);
 
@@ -405,8 +406,16 @@ function refresh() {
   const searching = service.web_search !== false;
   const searchSwitch = $("#web-search");
   searchSwitch.setAttribute("aria-checked", String(searching));
-  searchSwitch.dataset.message = searching ? "/search off" : "/search on";
-  searchSwitch.querySelector("small").textContent = searching ? "On for every service" : "Off";
+  searchSwitch.querySelector("small").textContent = searching ? "On" : "Off";
+  // While it saves it ignores presses but keeps focus. Like /search, it waits while Veyra works
+  // or a command request waits for an answer, and says why.
+  const wait = !connected || !status.ready ? ""
+    : status.busy ? "Veyra is working. You can change this when it finishes."
+    : status.approval_id ? "Answer the command request first, then change this." : "";
+  searchSwitch.setAttribute("aria-disabled", String(saving.search));
+  searchSwitch.disabled = !connected || !status.ready || Boolean(wait);
+  $("#web-search-wait").textContent = wait;
+  $("#web-search-wait").hidden = !wait;
 }
 
 // Talking to the server -----------------------------------------------------------------
@@ -419,6 +428,7 @@ async function load() {
   try {
     let more = true;
     while (more) {
+      const saves = searchSaves;
       const response = await fetch("/api/events?after=" + cursor, {cache: "no-store", headers: headers()});
       if (!response.ok) throw new Error("Veyra is unavailable");
       const data = await response.json();
@@ -437,6 +447,10 @@ async function load() {
         if (follow) scrollToLatest();
       }
       cursor = data.cursor;
+      if (saves !== searchSaves || saving.search) {
+        // Fetched before the switch saved: keep what the switch saved.
+        data.status.service = {...data.status.service, web_search: (status.service || {}).web_search};
+      }
       status = data.status;
       more = data.has_more;
     }
@@ -552,6 +566,39 @@ input.addEventListener("input", () => {
 });
 $$("[data-message]").forEach(button => button.addEventListener("click", () => send(button.dataset.message)));
 stopButton.addEventListener("click", stopRequest);
+
+// Web search ----------------------------------------------------------------------------
+
+// The Settings switch saves the setting that /search on and /search off change, without a chat message.
+async function setWebSearch(enabled) {
+  if (saving.search) return;
+  const problem = $("#web-search-error");
+  problem.hidden = true;
+  problem.textContent = "";
+  saving.search = true;
+  refresh();
+  try {
+    let response;
+    try {
+      response = await fetch("/api/web-search", {method: "POST", headers: headers(true), body: JSON.stringify({enabled})});
+    } catch {
+      throw new Error("Couldn’t reach Veyra, so web search wasn’t changed. Please try again.");
+    }
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || typeof result.web_search !== "boolean") {
+      throw new Error(result.error || "Couldn’t save web search. Please try again.");
+    }
+    status.service = {...status.service, web_search: result.web_search};
+    searchSaves += 1;
+  } catch (error) {
+    problem.textContent = error.message;
+    problem.hidden = false;
+  } finally {
+    saving.search = false;
+    refresh();
+  }
+}
+$("#web-search").addEventListener("click", () => setWebSearch((status.service || {}).web_search === false));
 
 // Settings drawer -----------------------------------------------------------------------
 

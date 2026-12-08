@@ -13,6 +13,7 @@ from pathlib import Path
 import queue
 import re
 import secrets
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -180,6 +181,24 @@ class App:
         except providers.ProviderError as error:
             return 409, {"error": str(error)}
         return 200, {"ok": True}
+
+    def set_web_search(self, payload):
+        """Settings → Web search: saves the setting /search on and /search off change, without a chat
+        message. Like /search, it waits while Veyra works or a command request waits for an answer."""
+        if not isinstance(payload, dict) or type(payload.get("enabled")) is not bool:
+            return 400, {"error": "Choose whether web search is on or off."}
+        with self.lock:
+            if not self.ready:
+                return 503, {"error": "Veyra is starting. Please wait a moment."}
+            if self.busy:  # The reply in progress holds the conversation until it finishes.
+                return 409, {"error": "Veyra is working. Change web search when it finishes."}
+            try:
+                problem = self.conversation.switch_search(payload["enabled"])
+            except (OSError, sqlite3.Error):
+                return 500, {"error": "Couldn't save web search. Please try again."}
+        if problem:
+            return 409, {"error": problem}
+        return 200, {"ok": True, "web_search": self.conversation.web_search()}
 
     def key_settings(self, local):
         saved = self.vault.saved_api_keys()

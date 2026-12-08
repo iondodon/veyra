@@ -305,6 +305,83 @@ class Password(WebTest):
         self.assertEqual(self.request("GET", "/", host=NETWORK_HOST, password="veyra")[0], 401)
 
 
+class WebSearchSwitch(WebTest):
+    """Settings → Web search: POST /api/web-search saves the setting /search on and /search off change."""
+
+    def switch(self, enabled):
+        return self.request("POST", "/api/web-search", {"enabled": enabled})
+
+    def searching(self):
+        return self.events()["status"]["service"]["web_search"]
+
+    def use_claude(self):
+        self.world.signed["claude"] = True
+        self.say("Use my Claude subscription.")
+        return self.world.provider
+
+    def test_checked_and_protected(self):
+        for body in ({"enabled": "off"}, {"on": True}, [False]):
+            self.assertEqual(self.request("POST", "/api/web-search", body)[0], 400)
+        self.assertEqual(self.request("POST", "/api/web-search", {"enabled": False}, origin=False)[0], 403)
+        self.assertIs(self.searching(), True)
+
+    def test_saves_at_once_without_a_chat_message(self):
+        before = [event["id"] for event in self.events()["events"]]
+        self.assertEqual(self.switch(False)[:2], (200, {"ok": True, "web_search": False}))
+        self.assertIs(self.app.store.setting("web_search"), False)
+        self.assertIs(self.searching(), False)
+        self.assertEqual(self.switch(False)[:2], (200, {"ok": True, "web_search": False}))  # Already off.
+        self.assertEqual(self.switch(True)[:2], (200, {"ok": True, "web_search": True}))
+        self.assertIs(self.searching(), True)
+        self.assertEqual([event["id"] for event in self.events()["events"]], before)
+
+    def test_one_setting_with_slash_search_kept_after_a_restart(self):
+        provider = self.use_claude()
+        forgotten = provider.forgotten
+        self.assertEqual(self.switch(False)[0], 200)
+        self.assertEqual(provider.forgotten, forgotten + 1)  # The model starts a new conversation.
+        self.say("Hello")
+        self.say("/search on")
+        self.assertIs(self.searching(), True)
+        self.say("Again")
+        self.assertEqual(provider.searching, [False, True])
+        self.assertEqual(self.switch(False)[0], 200)
+        self.stop()
+        self.start()
+        self.assertIs(self.searching(), False)
+
+    def test_waits_while_veyra_works(self):
+        provider = self.use_claude()
+        started, release = threading.Event(), threading.Event()
+
+        def ask(instructions, text, **options):
+            started.set()
+            release.wait(5)
+            return Reply("Done.", [])
+        provider.ask = ask
+        self.assertEqual(self.request("POST", "/api/messages", {"text": "Think"})[0], 202)
+        self.assertTrue(started.wait(5))
+        status, result, _ = self.switch(False)
+        release.set()
+        wait_for(lambda: not self.app.busy)
+        self.assertEqual(status, 409)
+        self.assertIn("working", result["error"])
+        self.assertIs(self.searching(), True)
+        self.assertEqual(self.switch(False)[:2], (200, {"ok": True, "web_search": False}))
+
+    def test_waits_for_a_pending_command_request(self):
+        provider = self.use_claude()
+        self.world.replies[:] = [Reply("Let me look.", ["ls"])]
+        self.say("What's here?")
+        self.assertTrue(self.events()["status"]["approval_id"])
+        forgotten = provider.forgotten
+        status, result, _ = self.switch(False)
+        self.assertEqual(status, 409)
+        self.assertIn("pending command request", result["error"])
+        self.assertIs(self.searching(), True)
+        self.assertEqual(provider.forgotten, forgotten)
+
+
 class Pages(unittest.TestCase):
     def test_pages_are_routed_by_name_and_fonts_are_served(self):
         pages = load_pages()
@@ -314,6 +391,15 @@ class Pages(unittest.TestCase):
         fonts = [route for route in pages if route.startswith("/fonts/")]
         self.assertTrue(fonts)
         self.assertTrue(all(route.endswith(".woff2") for route in fonts))
+
+    def test_the_web_search_switch_saves_without_a_chat_message(self):
+        web = Path(__file__).resolve().parents[1] / "web"
+        html, script = (web / "chat.html").read_text(), (web / "chat.js").read_text()
+        switch = re.search(r'<button id="web-search"[^>]*>', html).group(0)
+        self.assertIn('role="switch"', switch)
+        self.assertNotIn("data-message", switch)
+        self.assertNotIn('"/search', html + script)
+        self.assertIn('fetch("/api/web-search"', script)
 
     def test_stylesheet_uses_only_bundled_fonts_with_licenses(self):
         web = Path(__file__).resolve().parents[1] / "web"

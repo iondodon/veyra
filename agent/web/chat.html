@@ -54,8 +54,10 @@
         </section>
         <section class="menu-section" aria-labelledby="settings-search">
           <h3 id="settings-search">Web search</h3>
-          <p>When a question needs current information, the service searches the web itself and lists its sources under the reply. The OpenAI, Anthropic and Gemini APIs bill each search.</p>
-          <button id="web-search" type="button" role="switch" aria-checked="true" data-message="/search off">Search the web<small>On for every service</small></button>
+          <p id="web-search-note">Searches through an API service may cost extra. Changing this starts a new conversation with the model.</p>
+          <button id="web-search" type="button" role="switch" aria-checked="true" aria-describedby="web-search-note" disabled>Search the web<small aria-hidden="true">On</small></button>
+          <p id="web-search-wait" hidden></p>
+          <p id="web-search-error" role="alert" hidden></p>
         </section>
         <section class="menu-section" aria-labelledby="settings-access">
           <h3 id="settings-access">Keys and access</h3>

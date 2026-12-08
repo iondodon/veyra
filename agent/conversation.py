@@ -53,6 +53,7 @@ SEARCH_ON = ("Web search is on. When a question needs current information, the s
              "topic to the service, and the OpenAI, Anthropic and Gemini APIs bill each search.")
 SEARCH_OFF = "Web search is off. Turn it back on in Settings or with /search on."
 SEARCH_HELP = "Use /search on or /search off to change web search, or /search to check it."
+SEARCH_WAITS = "Answer the pending command request first, then change web search."
 
 
 @dataclass
@@ -268,17 +269,32 @@ class Conversation:
         if wanted == self.searching:
             return self.post(SEARCH_ON if wanted else SEARCH_OFF)
         if self.pending:
-            return self.post("Answer the pending command request first, then change web search.")
-        self.settings.set_setting(SEARCH_SETTING, wanted)
-        self.searching = wanted
-        self.changed()
+            return self.post(SEARCH_WAITS)
+        self.change_search(wanted)
         message = SEARCH_ON if wanted else SEARCH_OFF
         if self.provider is not None:
-            # The model is offered different tools from now on, so its conversation starts over.
-            self.provider.forget()
             message += (" The model starts a new conversation with your next message. "
                         "Earlier messages stay in this chat, but the model won't see them.")
         self.post(message)
+
+    def switch_search(self, wanted):
+        """The Settings switch: the change /search on or /search off makes, without a chat message.
+        Returns why it can't change now, or None once web search is as ``wanted``."""
+        with self.lock:
+            if wanted != self.searching and self.pending:
+                return SEARCH_WAITS
+            self.change_search(wanted)
+            return None
+
+    def change_search(self, wanted):
+        if wanted == self.searching:
+            return
+        self.settings.set_setting(SEARCH_SETTING, wanted)
+        self.searching = wanted
+        self.changed()
+        if self.provider is not None:
+            # The model is offered different tools from now on, so its conversation starts over.
+            self.provider.forget()
 
     # Choosing a service ------------------------------------------------------------------
 
