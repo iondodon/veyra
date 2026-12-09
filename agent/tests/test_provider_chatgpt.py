@@ -425,6 +425,85 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(network.seen, [])
         self.assertEqual(self.account.access_token(), "access-secret")
 
+    def phone(self, pastes):
+        """An on_url that signs in on another device: there the last page doesn't load, so the owner
+        pastes its address. ``pastes(redirect, params)`` lists the texts pasted, in order; what
+        each paste raised (or None) is recorded."""
+        captured, outcomes = [], []
+
+        def paste_all(redirect, params):
+            for text in pastes(redirect, params):
+                try:
+                    self.account.enter_code(text)
+                    outcomes.append(None)
+                except ProviderError as error:
+                    outcomes.append(str(error))
+
+        def on_url(url):
+            params = {key: values[0] for key, values in parse_qs(urlsplit(url).query).items()}
+            captured.append(params)
+            thread = threading.Thread(target=paste_all, args=(params["redirect_uri"], params))
+            thread.start()
+            self.addCleanup(thread.join, 5)
+
+        return on_url, captured, outcomes
+
+    def test_the_last_pages_address_pasted_from_another_device_finishes_sign_in(self):
+        def pastes(redirect, params):
+            address = redirect + "?" + urlencode({"code": "test-code", "state": params["state"],
+                                                  "client_id": "oaiapp_test"})
+            return ["  " + address.removeprefix("http://") + "\n"]  # Some address bars drop the scheme.
+
+        on_url, captured, outcomes = self.phone(pastes)
+        network = self.sign_in_network(captured)
+        self.account.login(on_url, threading.Event(), timeout=5)
+        self.assertEqual(outcomes, [None])
+        body = network.requests("POST", TOKEN_URL)[0].form()
+        self.assertEqual((body["code"], body["redirect_uri"]), ("test-code", captured[0]["redirect_uri"]))
+        self.assertEqual(self.account.access_token(), "access-secret")
+        with self.assertRaisesRegex(ProviderError, "No ChatGPT sign-in is waiting"):
+            self.account.enter_code(captured[0]["redirect_uri"] + "?code=again&state=" + captured[0]["state"])
+
+    def test_only_this_sign_ins_address_is_accepted(self):
+        def pastes(redirect, params):
+            port = urlsplit(redirect).port
+            good = {"code": "test-code", "state": params["state"], "client_id": "oaiapp_test"}
+            return [
+                "nonsense",
+                "https://chatgpt.com/",
+                redirect.replace("/auth/callback", "/elsewhere") + "?" + urlencode(good),
+                f"http://example.test:{port}/auth/callback?" + urlencode(good),
+                redirect + "?" + urlencode({"state": params["state"]}),
+                redirect + "?" + urlencode({**good, "state": "earlier-sign-in"}),
+                redirect.replace(str(port), str(port + 1 if port < 65535 else port - 1)) + "?" + urlencode(good),
+                redirect + "?" + urlencode(good),
+            ]
+
+        on_url, captured, outcomes = self.phone(pastes)
+        network = self.sign_in_network(captured)
+        self.account.login(on_url, threading.Event(), timeout=5)
+        self.assertEqual(outcomes[:5], [chatgpt.NOT_AN_ADDRESS] * 5)
+        for outcome in outcomes[5:7]:
+            self.assertIn("belongs to a different ChatGPT sign-in", outcome)
+        self.assertEqual(outcomes[7], None)
+        self.assertEqual(len(network.requests("POST", TOKEN_URL)), 1)
+
+    def test_a_declined_sign_in_on_another_device_saves_nothing(self):
+        self.seed()
+        on_url, _, outcomes = self.phone(lambda redirect, params: [
+            redirect + "?" + urlencode({"state": params["state"], "error": "access_denied"})])
+        network = Network().install(self)
+        with self.assertRaisesRegex(ProviderError, "declined"):
+            self.account.login(on_url, threading.Event(), timeout=5)
+        self.assertEqual(outcomes, [None])
+        self.assertEqual(network.seen, [])
+        self.assertEqual(self.account.access_token(), "access-secret")
+
+    def test_an_address_needs_a_sign_in_waiting_for_it(self):
+        with self.assertRaisesRegex(ProviderError, "No ChatGPT sign-in is waiting"):
+            self.account.enter_code("http://127.0.0.1:1455/auth/callback?code=x&state=y")
+        self.assertEqual((ChatGPTAccount.code_shown_by, ChatGPTAccount.pastes), (None, "address"))
+
     def test_unanswered_login_times_out_without_creating_credentials(self):
         with self.assertRaisesRegex(ProviderError, "timed out"):
             self.account.login(lambda _url: None, threading.Event(), timeout=0)

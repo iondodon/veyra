@@ -25,26 +25,20 @@ class ConversationTest(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.events = []
-        self.opened = []
         self.ran = []
         self.store = Store(root / "veyra.db")
         self.vault = Vault(root / "secrets", env={})
-        self.browser_works = True
         self.conversation = Conversation(
             post=lambda text, role="assistant", kind="message", **fields: self.events.append(
                 {"text": self.vault.redact(str(text)), "role": role, "kind": kind, **fields}),
             settings=self.store, root=root, instructions="Be Veyra.",
             context=providers.Context(env={}, vault=self.vault, claude_dir=root / "claude"),
-            open_browser=self.open_browser, run_command=self.run_command)
+            run_command=self.run_command)
         self.addCleanup(self.cancel_sign_ins)
 
     def cancel_sign_ins(self):
         for attempt in list(self.conversation.sign_ins.values()):
             attempt.cancelled.set()
-
-    def open_browser(self, url):
-        self.opened.append(url)
-        return self.browser_works
 
     def run_command(self, command, cwd):
         self.ran.append(command)
@@ -73,7 +67,7 @@ class FirstStart(ConversationTest):
         self.assertIn("Claude subscription", self.events[0]["text"])
         self.assertIn("API key form", self.events[0]["text"])
         self.assertEqual(self.conversation.status, {"provider": None, "model": None, "connected": False,
-                                                    "sign_in_url": None, "code_shown_by": None,
+                                                    "sign_in_url": None, "code_shown_by": None, "pastes": None,
                                                     "approval_id": None, "web_search": True})
         self.assertEqual(self.world.logins + [p.name for p in self.world.created], [])
 
@@ -209,24 +203,50 @@ class ChoosingServices(ConversationTest):
 
 
 class SubscriptionSignIn(ConversationTest):
-    def test_choosing_chatgpt_signs_in_on_the_host_and_connects(self):
+    def test_chatgpt_sign_in_works_on_any_device_and_finishes_on_its_own_on_this_computer(self):
         self.say("Use my ChatGPT subscription.")
-        wait_for(lambda: self.opened)
-        self.assertEqual(self.opened, ["https://sign-in.example/chatgpt"])
+        wait_for(lambda: self.conversation.status["sign_in_url"])
         self.assertEqual(self.store.setting("provider"), "chatgpt")
         self.assertEqual(self.conversation.status["sign_in_url"], "https://sign-in.example/chatgpt")
+        self.assertEqual(self.conversation.status["pastes"], "address")
         self.assertIsNone(self.conversation.status["code_shown_by"])
+        prompt = self.texts("sign_in")[-1]
+        self.assertIn("in any browser, on any device", prompt)
+        self.assertIn("On the computer running Veyra, sign-in then finishes on its own", prompt)
+        self.assertIn("copy its address and paste it into the box below", prompt)
         self.assertFalse(self.conversation.status["connected"])
-        self.world.finish["chatgpt"].set()
+        self.world.finish["chatgpt"].set()  # The last page reached Veyra's own computer.
         wait_for(lambda: self.conversation.status["connected"])
         self.assertEqual(self.texts()[-1], "I'm using your ChatGPT subscription. Model in use: gpt-plan-1.")
         self.assertIsNone(self.conversation.status["sign_in_url"])
+        self.assertIsNone(self.conversation.status["pastes"])
+
+    def test_chatgpt_sign_in_on_another_device_finishes_with_the_pasted_address(self):
+        self.say("Use my ChatGPT subscription.")
+        wait_for(lambda: self.conversation.status["sign_in_url"])
+        with self.assertRaisesRegex(ProviderError, "isn't a ChatGPT sign-in address"):
+            self.conversation.enter_sign_in_code("http://127.0.0.1:1455/auth/callback?code=bad&state=other")
+        self.conversation.enter_sign_in_code(" " + FakeCodeAccount.GOOD_ADDRESS + "\n")
+        self.assertEqual(self.texts("notice"), ["Finishing ChatGPT sign-in…"])
+        wait_for(lambda: self.conversation.status["connected"])
+        self.assertNotIn("code=good", str(self.events), "Addresses never enter the chat log.")
+
+    def test_a_pasted_address_goes_to_the_chatgpt_sign_in_and_a_code_to_claude(self):
+        self.say("Use my ChatGPT subscription.")
+        wait_for(lambda: self.conversation.status["sign_in_url"])
+        self.say("Use my Claude subscription.")
+        wait_for(lambda: self.conversation.status["sign_in_url"])
+        self.conversation.enter_sign_in_code(FakeCodeAccount.GOOD_ADDRESS)
+        wait_for(lambda: "Your ChatGPT subscription is connected" in self.texts()[-1])
+        self.conversation.enter_sign_in_code(FakeCodeAccount.GOOD_CODE)
+        wait_for(lambda: self.conversation.status["connected"])
+        self.assertEqual(self.world.codes, [FakeCodeAccount.GOOD_ADDRESS, FakeCodeAccount.GOOD_CODE])
 
     def test_claude_sign_in_works_on_any_device_and_finishes_with_a_pasted_code(self):
         self.say("Use my Claude subscription.")
         wait_for(lambda: self.conversation.status["sign_in_url"])
-        self.assertEqual(self.opened, [], "The owner may be on a phone: the page shows the link instead.")
         self.assertEqual(self.conversation.status["code_shown_by"], "Claude")
+        self.assertEqual(self.conversation.status["pastes"], "code")
         prompts = self.texts("sign_in")
         self.assertEqual(len(prompts), 1)
         self.assertIn("in any browser, on any device", prompts[0])
@@ -249,13 +269,8 @@ class SubscriptionSignIn(ConversationTest):
         self.say("Sign in with Claude.")
         self.assertEqual(len(self.texts("sign_in")), 2)
         self.assertEqual(self.world.logins, ["claude"], "The waiting sign-in is reused.")
-        self.assertEqual(self.opened, [])
 
     def test_a_code_goes_only_to_a_sign_in_waiting_for_one(self):
-        with self.assertRaisesRegex(ProviderError, "No sign-in is waiting for a code"):
-            self.conversation.enter_sign_in_code(FakeCodeAccount.GOOD_CODE)
-        self.say("Use my ChatGPT subscription.")
-        wait_for(lambda: self.opened)
         with self.assertRaisesRegex(ProviderError, "No sign-in is waiting for a code"):
             self.conversation.enter_sign_in_code(FakeCodeAccount.GOOD_CODE)
         self.say("Use my Claude subscription.")
@@ -268,7 +283,6 @@ class SubscriptionSignIn(ConversationTest):
     def test_gemini_signs_in_with_the_code_google_shows(self):
         self.say("Use my Gemini subscription.")
         wait_for(lambda: self.conversation.status["sign_in_url"])
-        self.assertEqual(self.opened, [])
         self.assertEqual(self.conversation.status["code_shown_by"], "Google")
         self.assertIn("Google then shows a code", self.texts("sign_in")[-1])
         self.conversation.enter_sign_in_code(FakeCodeAccount.GOOD_CODE)
@@ -301,7 +315,7 @@ class SubscriptionSignIn(ConversationTest):
         self.world.link_ready.clear()
         self.world.steps = ["Downloading Claude Code: 48 of 112 MB", "Starting Claude sign-in…"]
         self.say("Use my ChatGPT subscription.")
-        self.assertIsNone(self.conversation.sign_in_step(), "ChatGPT's sign-in has no steps to show.")
+        self.assertEqual(self.conversation.sign_in_step(), "Preparing ChatGPT sign-in…", "No client to download.")
         self.say("Use my Claude subscription.")
         wait_for(lambda: self.conversation.sign_in_step() == "Starting Claude sign-in…")
         self.assertIsNone(self.conversation.status["sign_in_url"])
@@ -324,52 +338,17 @@ class SubscriptionSignIn(ConversationTest):
         wait_for(lambda: "Your Claude subscription is connected" in self.texts()[-1])
         self.assertEqual(self.conversation.status["provider"], "openai")
 
-    def test_startup_prepares_sign_in_but_waits_for_a_click_to_open_the_browser(self):
+    def test_startup_prepares_sign_in_and_asking_repeats_how_to_finish_it(self):
         self.store.set_setting("provider", "chatgpt")
         self.conversation.start()
         wait_for(lambda: self.conversation.status["sign_in_url"])
-        self.assertEqual(self.opened, [])
         self.say("Sign in with ChatGPT.")
-        self.assertEqual(self.opened, ["https://sign-in.example/chatgpt"])
+        self.assertIn("copy its address", self.texts("sign_in")[-1])
         self.assertEqual(self.world.logins, ["chatgpt"], "The prepared sign-in is reused.")
-
-    def test_a_click_before_the_link_is_ready_opens_it_when_it_arrives(self):
-        self.store.set_setting("provider", "chatgpt")
-        self.release = threading.Event()
-        original = self.world.account
-
-        class SlowAccount:
-            def __init__(account, inner):
-                account.inner = inner
-
-            def login(account, on_url, cancelled, timeout=300):
-                account.inner.world.logins.append("chatgpt")
-                self.release.wait(5)
-                on_url("https://sign-in.example/chatgpt")
-                while not cancelled.wait(0.01):
-                    pass
-
-        self.world.account = lambda name, context: SlowAccount(original(name, context))
-        patch = self.world.patch()
-        patch.start()
-        self.addCleanup(patch.stop)
-        self.conversation.start()
-        wait_for(lambda: self.world.logins)
-        self.say("Sign in with ChatGPT.")
-        self.assertIn("being prepared", self.texts()[-1])
-        self.release.set()
-        wait_for(lambda: self.opened)
-        self.assertEqual(self.opened, ["https://sign-in.example/chatgpt"])
-
-    def test_a_host_without_a_browser_is_reported(self):
-        self.browser_works = False
-        self.say("Use my ChatGPT subscription.")
-        wait_for(lambda: any(e["kind"] == "error" for e in self.events))
-        self.assertIn("couldn't open a browser", self.texts("error")[-1])
 
     def test_finishing_sign_in_does_not_override_a_later_api_choice(self):
         self.say("Use my ChatGPT subscription.")
-        wait_for(lambda: self.opened)
+        wait_for(lambda: self.conversation.status["sign_in_url"])
         self.connect_api()
         self.world.finish["chatgpt"].set()
         wait_for(lambda: "Your ChatGPT subscription is connected" in self.texts()[-1])
@@ -386,7 +365,7 @@ class SubscriptionSignIn(ConversationTest):
 
     def test_logout_cancels_sign_in_and_ignores_its_late_completion(self):
         self.say("Use my ChatGPT subscription.")
-        wait_for(lambda: self.opened)
+        wait_for(lambda: self.conversation.status["sign_in_url"])
         self.say("Log out.")
         self.assertIsNone(self.conversation.status["provider"])
         self.assertIsNone(self.store.setting("provider"))
@@ -413,7 +392,7 @@ class LoggingOut(ConversationTest):
         self.say("Sign out")
         self.assertEqual(self.world.logouts, ["chatgpt"])
         self.assertEqual(self.conversation.status, {"provider": None, "model": None, "connected": False,
-                                                    "sign_in_url": None, "code_shown_by": None,
+                                                    "sign_in_url": None, "code_shown_by": None, "pastes": None,
                                                     "approval_id": None, "web_search": True})
         self.assertEqual(self.events[-1]["kind"], "setup")
         self.assertTrue(self.events[-1]["text"].startswith("Signed out of ChatGPT."))

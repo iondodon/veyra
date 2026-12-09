@@ -44,7 +44,7 @@ class WebTest(unittest.TestCase):
         self.start()
 
     def start(self):
-        self.app = App(self.root, env={}, open_browser=lambda url: True, run_command=self.run_command)
+        self.app = App(self.root, env={}, run_command=self.run_command)
         self.worker = threading.Thread(target=self.app.run, daemon=True)
         self.worker.start()
         self.access = Access(self.root / "state/secrets/sign-in.json", iterations=1000)
@@ -117,7 +117,7 @@ class Chat(WebTest):
     def test_initial_status_has_no_service(self):
         status = self.events()["status"]
         self.assertEqual(status["service"], {"provider": None, "model": None, "connected": False, "sign_in_url": None,
-                                             "code_shown_by": None, "web_search": True,
+                                             "code_shown_by": None, "pastes": None, "web_search": True,
                                              "sign_in_step": None})
         self.assertTrue(status["ready"])
         self.assertNotIn("local_client", status)
@@ -283,7 +283,7 @@ class SignIn(WebTest):
         self.assertEqual(self.request("POST", "/api/password", {"new_password": "mine now"}, signed_in=False)[0], 401)
 
     def start_without_password(self):
-        self.app = App(self.root, env={}, open_browser=lambda url: True, run_command=self.run_command)
+        self.app = App(self.root, env={}, run_command=self.run_command)
         self.worker = threading.Thread(target=self.app.run, daemon=True)
         self.worker.start()
         self.access = Access(self.root / "state/secrets/sign-in.json", iterations=1000)
@@ -325,7 +325,7 @@ class Clients(WebTest):
     def test_the_port_is_free_again_after_close(self):
         port = self.web.port
         self.stop()
-        self.app = App(self.root, env={}, open_browser=lambda url: True, run_command=self.run_command)
+        self.app = App(self.root, env={}, run_command=self.run_command)
         self.worker = threading.Thread(target=self.app.run, daemon=True)
         self.worker.start()
         self.web = WebServer(self.app, self.access, port, host="127.0.0.1")
@@ -343,12 +343,19 @@ class Clients(WebTest):
     def test_status_names_no_other_address(self):
         self.assertFalse([name for name in self.events()["status"] if name.endswith("_port")])
 
-    def test_host_browser_sign_in_links_reach_every_browser(self):
+    def test_chatgpt_sign_in_finishes_from_any_browser_with_the_pasted_address(self):
         self.say("Use my ChatGPT subscription.")
         wait_for(lambda: self.app.conversation.status["sign_in_url"])
-        self.assertEqual(self.events()["status"]["service"]["sign_in_url"], "https://sign-in.example/chatgpt")
-        self.assertEqual(self.events(headers={"X-Veyra-Client": "remote"})["status"]["service"]["sign_in_url"],
-                         "https://sign-in.example/chatgpt")
+        for headers in ({}, {"X-Veyra-Client": "remote"}):
+            service = self.events(headers=headers)["status"]["service"]
+            self.assertEqual((service["sign_in_url"], service["pastes"]), ("https://sign-in.example/chatgpt", "address"))
+        status, result, _ = self.request("POST", "/api/sign-in-code", {"code": "http://127.0.0.1:1455/auth/callback"})
+        self.assertEqual(status, 409)
+        self.assertIn("isn't a ChatGPT sign-in address", result["error"])
+        address = "http://127.0.0.1:1455/auth/callback?code=good&state=state-1234"
+        self.assertEqual(self.request("POST", "/api/sign-in-code", {"code": address})[0], 200)
+        wait_for(lambda: self.app.conversation.status["connected"])
+        self.assertNotIn("code=good", json.dumps(self.events()), "Addresses never enter the chat log.")
 
     def test_claude_sign_in_finishes_with_a_pasted_code(self):
         self.world.link_ready.clear()

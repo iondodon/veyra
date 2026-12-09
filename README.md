@@ -19,11 +19,12 @@ In **Settings**, choose a ChatGPT, Claude or Gemini subscription, or the OpenAI,
 API. There is no default service and Veyra never switches to API billing on its own. Save API keys
 only in **Settings → API keys**, never in chat.
 
-Claude and Gemini subscriptions sign in from any device: open the link Veyra shows, sign in, and paste
-the code the page gives you into the sign-in code box in the chat. They run through the official
+Every subscription signs in from any device: open the link Veyra shows and sign in. Claude and Gemini
+then show a code; paste it into the box in the chat. ChatGPT's last page returns to the computer
+running Veyra: there sign-in finishes on its own, and on any other device that page won't load, so
+copy its address and paste it into the box instead. Claude and Gemini run through the official
 clients, Claude Code and Google's Antigravity CLI. On first sign-in Veyra downloads the client from its
 publisher into `state/tools/` and checks it against the publisher's checksum; later sign-ins update it.
-Finish ChatGPT sign-in on the computer running Veyra.
 
 ## Use
 

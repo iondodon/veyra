@@ -1,6 +1,6 @@
 {
-  "summary": "Veyra and recovery no longer link to each other.",
-  "instructions": "Veyra is still at http://localhost:3000 and recovery at http://localhost:3001, each with its own password as before; bookmark both, because Settings no longer has a Recovery row and the recovery page no longer has Open Veyra. Nothing else changes: sign-in, chats and saved keys are as they were.",
+  "summary": "ChatGPT sign-in now works from any device.",
+  "instructions": "Choose Continue with ChatGPT and sign in, in any browser. On the computer running Veyra, sign-in finishes on its own. On a phone or another computer the last page won't load: copy its address, paste it into the box under the sign-in link, and choose Finish sign-in. Veyra no longer opens a browser on its computer by itself.",
   "links": [
     {
       "label": "Chat",

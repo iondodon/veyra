@@ -76,7 +76,6 @@ Never read, print or copy anything under `state/secrets/`.
 | `intents.py` | `parse_intent(text)`: recognises setup phrases such as "Use my Claude subscription" without a model. |
 | `commands.py` | `run_command(command)`: runs one approved shell command from the repository root. |
 | `cancellation.py` | Stopping the message being handled: blocking work registers how to end itself (kill a process group, shut down a socket), and `Cancelled` is raised where it was waiting. |
-| `host_browser.py` | Opens the ChatGPT sign-in link in a browser on the computer running Veyra. |
 | `release_notes.py` | Validates `release_notes.json`, shown once each new version is ready. |
 | `server.py` | The HTTP server on `VEYRA_WEB_PORT`: host and origin checks, sign-in, pages, JSON API, update monitor injection. |
 | `providers/` | The six services behind one interface (below). |
@@ -96,6 +95,8 @@ provider.forget()                           # drop the conversation's context
 ```
 
 - `chatgpt.py`: ChatGPT plan sign-in (OAuth with PKCE, tokens in the vault) and plan model catalog.
+  The sign-in's loopback callback finishes it on the computer running Veyra; from another device the
+  owner pastes the callback's address, which must carry this sign-in's port and state.
 - `responses.py`: the OpenAI Responses API, used by the ChatGPT plan and the OpenAI API.
 - `anthropic_api.py`: the Anthropic Messages API.
 - `gemini_api.py`: the Gemini API (`generateContent`, `GEMINI_API_KEY`), replaying model turns exactly

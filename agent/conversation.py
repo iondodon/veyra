@@ -15,7 +15,6 @@ import uuid
 import cancellation
 from cancellation import Cancelled
 import commands
-import host_browser
 from intents import parse_intent
 import providers
 from providers import ProviderError, SUBSCRIPTIONS
@@ -64,36 +63,39 @@ class Approval:
 
 @dataclass
 class SignIn:
-    """A subscription sign-in running in the background.
+    """A subscription sign-in running in the background. Its link works in any browser, on any
+    device, and Veyra never opens a browser itself.
 
-    ``code_shown_by`` is set when its link works on any device and the sign-in ends with a code
-    that service's page shows (Claude, or Google for Gemini), which the owner pastes back. Otherwise
-    the link only finishes in a browser on the computer running Veyra (ChatGPT). Until that link
-    exists, ``step`` says what Veyra is doing, such as downloading the official client.
+    The owner finishes by pasting something back (``pastes``): the code the service's page shows
+    (``code_shown_by``: Claude, or Google for Gemini), or for ChatGPT the address of its last page,
+    which returns to the computer running Veyra. There ChatGPT finishes on its own; on another
+    device that page doesn't load, so its address is pasted instead. Until the link exists,
+    ``step`` says what Veyra is doing, such as downloading the official client.
     """
     service: str
-    open_browser: bool
     account: object = None
     code_shown_by: str | None = None
+    pastes: str = "code"
     url: str | None = None
     step: str | None = None
     cancelled: threading.Event = field(default_factory=threading.Event)
 
     def instructions(self):
-        return (f"Choose Continue with {NAMES[self.service]} below and sign in, in any browser, on any device. "
-                f"{self.code_shown_by} then shows a code: paste it into the sign-in code box below.")
+        start = f"Choose Continue with {NAMES[self.service]} below and sign in, in any browser, on any device. "
+        if self.pastes == "address":
+            return (start + "On the computer running Veyra, sign-in then finishes on its own. Anywhere else the "
+                    "last page won't load: copy its address and paste it into the box below.")
+        return start + f"{self.code_shown_by} then shows a code: paste it into the sign-in code box below."
 
 
 class Conversation:
-    def __init__(self, *, post, settings, context, instructions, root,
-                 open_browser=host_browser.open_sign_in, run_command=commands.run_command):
+    def __init__(self, *, post, settings, context, instructions, root, run_command=commands.run_command):
         self.post = post                    # post(text, role="assistant", kind="message", **fields)
         self.settings = settings            # remembers the chosen service across starts
         self.context = context              # providers.Context
         self.vault = context.vault
         self.instructions = instructions
         self.root = root
-        self.open_browser = open_browser
         self.run_command = run_command
         self.lock = threading.RLock()
         self.choice = None                  # the service the owner chose
@@ -116,6 +118,7 @@ class Conversation:
             "provider": self.choice, "model": self.provider.model if self.provider else None,
             "connected": self.provider is not None, "sign_in_url": sign_in.url if sign_in else None,
             "code_shown_by": sign_in.code_shown_by if sign_in else None,
+            "pastes": sign_in.pastes if sign_in else None,
             "approval_id": self.pending.id if self.pending else None,
             "web_search": self.web_search(),
         }
@@ -128,7 +131,7 @@ class Conversation:
     # Starting and handling messages ------------------------------------------------------
 
     def start(self):
-        """Greet the owner and reconnect the remembered service, without opening a browser."""
+        """Greet the owner and reconnect the remembered service."""
         with self.lock:
             self.post(INTRO, kind="setup")
             self.choice = providers.parse_choice(self.settings.setting("provider"))
@@ -148,7 +151,7 @@ class Conversation:
         except ProviderError as error:
             if self.choice not in SUBSCRIPTIONS or not error.sign_in_required:
                 raise
-            self.sign_in(self.choice, open_browser=False)
+            self.sign_in(self.choice)
 
     def handle(self, text, approval_id=None):
         job = cancellation.current()
@@ -342,44 +345,34 @@ class Conversation:
 
     # Subscription sign-in ----------------------------------------------------------------
 
-    def sign_in(self, service, open_browser=True):
+    def sign_in(self, service):
         account = providers.account(service, self.context)
         self.choose(service)
         current = self.sign_ins.get(service)
         if current:
-            current.open_browser = current.open_browser or open_browser
-            if current.code_shown_by:
-                self.post(current.instructions(), kind="sign_in")
-            elif open_browser and current.url:
-                self.open_link(service, current.url)
-            else:
-                self.post(f"{NAMES[service]} sign-in is being prepared on the computer running Veyra.")
+            self.post(current.instructions(), kind="sign_in")
             return
         missing = getattr(account, "missing_client", lambda: None)()
-        attempt = self.sign_ins[service] = SignIn(service, open_browser, account,
-                                                  getattr(account, "code_shown_by", None))
-        if attempt.code_shown_by:
-            attempt.step = f"Downloading {missing}…" if missing else f"Preparing {NAMES[service]} sign-in…"
+        attempt = self.sign_ins[service] = SignIn(service, account, getattr(account, "code_shown_by", None),
+                                                  getattr(account, "pastes", "code"))
+        attempt.step = f"Downloading {missing}…" if missing else f"Preparing {NAMES[service]} sign-in…"
         self.changed()
         download = (f" First Veyra downloads {missing}, the official {NAMES[service]} client, so the link "
                     "takes a minute or two to appear." if missing else "")
-        if attempt.code_shown_by:
-            self.post(attempt.instructions() + download + " Your login will be saved for later starts.",
-                      kind="sign_in")
-        else:
-            self.post(f"Continue with {NAMES[service]} to open sign-in on the computer running Veyra. "
-                      "Your login will be saved for later starts.")
+        self.post(attempt.instructions() + download + " Your login will be saved for later starts.", kind="sign_in")
         threading.Thread(target=self.finish_sign_in, args=(account, attempt), daemon=True).start()
 
     def enter_sign_in_code(self, text):
-        """Pass a code the owner pasted to the sign-in waiting for one, the chosen service's first.
+        """Pass what the owner pasted (a code, or ChatGPT's last address) to the sign-in waiting
+        for it: one that takes that kind of paste first, then the chosen service's.
 
-        The code never enters the chat. ProviderError says what's wrong with it.
+        It never enters the chat. ProviderError says what's wrong with it.
         """
         # Not under the lock: the worker may hold it through a long reply. A snapshot is enough.
         waiting = [attempt for attempt in list(self.sign_ins.values())
-                   if attempt.code_shown_by and attempt.url and not attempt.cancelled.is_set()]
-        waiting.sort(key=lambda attempt: attempt.service != self.choice)
+                   if attempt.url and not attempt.cancelled.is_set()]
+        kind = "address" if "127.0.0.1" in text or "localhost" in text else "code"
+        waiting.sort(key=lambda attempt: (attempt.pastes != kind, attempt.service != self.choice))
         if not waiting:
             raise ProviderError("No sign-in is waiting for a code. Choose Continue with a subscription to start one.")
         waiting[0].account.enter_code(text)
@@ -393,10 +386,7 @@ class Conversation:
             attempt.step = text  # Read live by sign_in_step(): no lock, so a download never waits.
 
         try:
-            if attempt.code_shown_by:
-                account.login(link, attempt.cancelled, on_step=step)
-            else:
-                account.login(link, attempt.cancelled)
+            account.login(link, attempt.cancelled, on_step=step)
         except ProviderError as error:
             with self.lock:
                 if self.end_sign_in(attempt):
@@ -419,9 +409,6 @@ class Conversation:
                 return
             attempt.url, attempt.step = url, None
             self.changed()
-            # A link that works anywhere is shown in the page instead: the owner may be on a phone.
-            if attempt.open_browser and self.choice == attempt.service and not attempt.code_shown_by:
-                self.open_link(attempt.service, url)
 
     def sign_in_step(self):
         """What the chosen service's sign-in is doing before its link exists, or None.
@@ -440,14 +427,6 @@ class Conversation:
             del self.sign_ins[attempt.service]
             self.changed()
         return not attempt.cancelled.is_set()
-
-    def open_link(self, service, url):
-        if self.open_browser(url):
-            self.post(f"I opened {NAMES[service]} sign-in in a browser on the computer running Veyra. "
-                      "Finish signing in there.")
-        else:
-            self.post(f"I couldn't open a browser on the computer running Veyra. Open Veyra on that "
-                      f"computer and use its {NAMES[service]} sign-in link.", kind="error")
 
     def logout(self, service=None):
         """Sign out of one subscription, or disconnect whatever is in use."""

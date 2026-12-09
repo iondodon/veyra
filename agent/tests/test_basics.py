@@ -1,22 +1,19 @@
-"""Intents, storage, release notes, commands and the host browser."""
+"""Intents, storage, release notes and commands."""
 
 import json
 import os
 from pathlib import Path
 import stat
-import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from cancellation import Cancellation, Cancelled, scope
 import commands
-import host_browser
 from intents import approval_answer, parse_intent
 from release_notes import load_notes, validate_notes
 from store import Store
@@ -205,44 +202,6 @@ class Commands(unittest.TestCase):
     def test_long_output_is_truncated_for_display(self):
         result = commands.CommandResult("x", "a" * 70000, "", 0, None)
         self.assertIn("[Output truncated]", commands.describe(result))
-
-
-class HostBrowser(unittest.TestCase):
-    def run_with(self, environment, systemd=None, opened=0):
-        calls = []
-
-        def fake_run(arguments, **options):
-            calls.append((arguments, options.get("env")))
-            if arguments[0] == "systemctl":
-                if systemd is None:
-                    raise OSError("no systemctl")
-                return subprocess.CompletedProcess(arguments, 0, systemd, "")
-            return subprocess.CompletedProcess(arguments, opened, "", "")
-
-        with mock.patch.dict(os.environ, environment, clear=True), \
-                mock.patch.object(host_browser.sys, "platform", "linux"), \
-                mock.patch.object(host_browser.subprocess, "run", fake_run):
-            return host_browser.open_sign_in("https://example.test/sign-in"), calls
-
-    def test_opens_on_the_desktop_without_secrets(self):
-        opened, calls = self.run_with({"DISPLAY": ":0", "HOME": "/home/x", "OPENAI_API_KEY": "sk-secret",
-                                       "CLAUDE_CODE_OAUTH_TOKEN": "token"})
-        self.assertTrue(opened)
-        env = calls[-1][1]
-        self.assertEqual(env["DISPLAY"], ":0")
-        self.assertNotIn("OPENAI_API_KEY", env)
-        self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", env)
-
-    def test_a_background_service_borrows_only_the_desktop_session(self):
-        opened, calls = self.run_with({"HOME": "/home/x"}, systemd="WAYLAND_DISPLAY=wayland-1\nSECRET=x\n")
-        self.assertTrue(opened)
-        self.assertEqual(calls[-1][1]["WAYLAND_DISPLAY"], "wayland-1")
-        self.assertNotIn("SECRET", calls[-1][1])
-
-    def test_no_desktop_or_a_failing_browser_returns_false(self):
-        self.assertFalse(self.run_with({"HOME": "/home/x"}, systemd="")[0])
-        self.assertFalse(self.run_with({"HOME": "/home/x"})[0])
-        self.assertFalse(self.run_with({"DISPLAY": ":0"}, opened=1)[0])
 
 
 if __name__ == "__main__":

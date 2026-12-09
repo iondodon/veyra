@@ -1,5 +1,10 @@
 """Sign in with ChatGPT: the documented public-client OAuth flow, tokens kept in the vault.
 
+The sign-in link works in any browser, on any device. Its last page returns to a loopback address
+on the computer running Veyra, so there the sign-in finishes on its own. On another device that
+page doesn't load; the owner copies its address and pastes it into Veyra, which checks it belongs
+to this sign-in. Either way, only this process holds the PKCE verifier the code needs.
+
 Veyra registers its own client the first time the owner signs in (dynamic client registration)
 and reuses it afterwards; it never borrows another application's tokens. Everything lives under
 the vault name "chatgpt":
@@ -32,6 +37,10 @@ DIRECT_SCOPE = "chatgpt.tokens.use.direct"
 SCOPES = "openid profile email offline_access resource.invoke " + DIRECT_SCOPE
 VAULT_NAME = "chatgpt"
 LOGIN_HELP = "Choose Continue with ChatGPT to sign in."
+SIGN_IN_SECONDS = 15 * 60  # time to sign in on another device and paste the last page's address
+CALLBACK_PATH = "/auth/callback"
+NOT_AN_ADDRESS = ("That isn't the address of ChatGPT's last sign-in page. Copy the whole address of the "
+                  "page that didn't load, starting with http://127.0.0.1, and paste it here.")
 REFRESH_MARGIN = 60
 TOKEN_FIELDS = ("access_token", "refresh_token", "id_token", "expires_at", "scopes")
 TERMINAL_REFRESH_ERRORS = {
@@ -178,8 +187,15 @@ def checked(record):
 
 
 class ChatGPTAccount:
+    # Sign-in works from any device. No page shows a code: on another device the owner pastes the
+    # address of the last page instead (see Inbox).
+    code_shown_by = None
+    pastes = "address"
+
     def __init__(self, vault):
         self.vault = vault
+        self._lock = threading.Lock()
+        self._waiting = None  # the Inbox of the sign-in waiting for its callback
 
     # Saved state ---------------------------------------------------------------------------
 
@@ -281,11 +297,25 @@ class ChatGPTAccount:
 
     # Signing in and out --------------------------------------------------------------------
 
-    def login(self, on_url, cancelled, timeout=300):
-        """Sign in through the browser. Blocks until done; raises ProviderError otherwise.
+    def enter_code(self, text):
+        """Finish the waiting sign-in with the address its last page had on another device.
 
-        ``on_url`` gets the sign-in link once. Setting ``cancelled`` stops within a second and
-        guarantees nothing is saved afterwards.
+        Raises ProviderError saying what's wrong. The address never enters the chat or a log.
+        """
+        with self._lock:
+            inbox = self._waiting
+        if inbox is None:
+            raise ProviderError("No ChatGPT sign-in is waiting for an address. Choose Continue with ChatGPT "
+                                "to start one.")
+        inbox.paste(text)
+
+    def login(self, on_url, cancelled, timeout=SIGN_IN_SECONDS, on_step=None):
+        """Sign in through any browser. Blocks until done; raises ProviderError otherwise.
+
+        ``on_url`` gets the sign-in link once. The sign-in finishes when its last page reaches the
+        loopback listener, or when ``enter_code`` receives that page's address. Setting
+        ``cancelled`` stops within a second and guarantees nothing is saved afterwards. ``on_step``
+        is unused: there is no client to download.
         """
         def check():
             if cancelled.is_set():
@@ -315,7 +345,16 @@ class ChatGPTAccount:
             # No ID-token hint, so the link never contains a token.
             return AUTHORIZE_URL + "?" + urlencode(params)
 
-        result, redirect = wait_for_callback(state, authorize_url, on_url, check, timeout)
+        inbox = Inbox(state)
+        with self._lock:
+            self._waiting = inbox
+        try:
+            redirect = wait_for_callback(inbox, authorize_url, on_url, check, timeout)
+        finally:
+            with self._lock:
+                if self._waiting is inbox:
+                    self._waiting = None
+        result = inbox.result if inbox.arrived.is_set() else None
         if result is None:
             raise ProviderError("ChatGPT sign-in timed out. " + LOGIN_HELP)
         if result.get("error"):
@@ -388,19 +427,61 @@ def revoke(token, client_id):
     return False
 
 
+class Inbox:
+    """Where one sign-in's callback arrives: through the loopback listener, from a browser on this
+    computer, or as the address the owner pastes from another device. The first valid one counts.
+    """
+
+    def __init__(self, state):
+        self.state = state
+        self.redirect = None  # set once the listener has its port
+        self.result = {}
+        self.arrived = threading.Event()
+        self._lock = threading.Lock()
+
+    def deliver(self, path, query):
+        """Accept a callback when it belongs to this sign-in. True if it did."""
+        returned = query.get("state", "")
+        with self._lock:
+            if (self.arrived.is_set() or path != CALLBACK_PATH or not returned.isascii()
+                    or not secrets.compare_digest(returned, self.state)):
+                return False
+            self.result.update(query)
+            self.arrived.set()
+            return True
+
+    def paste(self, text):
+        """Accept the address of the last sign-in page, pasted from another device."""
+        address = text.strip()
+        if "://" not in address:
+            address = "http://" + address  # Some address bars copy it without the scheme.
+        try:
+            parts = urlsplit(address)
+            port = parts.port
+        except ValueError:
+            raise ProviderError(NOT_AN_ADDRESS) from None
+        query = {key: values[0] for key, values in parse_qs(parts.query).items()}
+        if (parts.scheme != "http" or parts.hostname not in ("127.0.0.1", "localhost")
+                or parts.path != CALLBACK_PATH or not query.get("state")
+                or not (query.get("code") or query.get("error"))):
+            raise ProviderError(NOT_AN_ADDRESS)
+        if self.arrived.is_set():
+            raise ProviderError("ChatGPT sign-in already has its answer. Wait a moment for it to finish.")
+        if self.redirect is None or port != urlsplit(self.redirect).port or not self.deliver(parts.path, query):
+            raise ProviderError("That address belongs to a different ChatGPT sign-in. Open the newest Continue "
+                                "with ChatGPT link, sign in, and paste the address its last page had.")
+
+
 class _CallbackServer(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False  # Don't wait for a slow client when sign-in ends.
 
 
-def wait_for_callback(state, authorize_url, on_url, check, timeout):
-    """Serve the loopback redirect until a callback with our state arrives.
+def wait_for_callback(inbox, authorize_url, on_url, check, timeout):
+    """Serve the loopback redirect until ``inbox`` has a callback, or until ``timeout``.
 
-    Returns (query parameters or None on timeout, the redirect URI that was used).
+    Returns the redirect URI that was used.
     """
-    result = {}
-    arrived = threading.Event()
-
     class Callback(BaseHTTPRequestHandler):
         def setup(self):
             self.request.settimeout(5)
@@ -411,28 +492,23 @@ def wait_for_callback(state, authorize_url, on_url, check, timeout):
 
         def do_GET(self):
             parsed = urlsplit(self.path)
-            query = parse_qs(parsed.query)
-            returned = query.get("state", [""])[0]
-            valid = (parsed.path == "/auth/callback" and returned.isascii()
-                     and secrets.compare_digest(returned, state) and not arrived.is_set())
+            query = {key: values[0] for key, values in parse_qs(parsed.query).items()}
+            valid = inbox.deliver(parsed.path, query)
             self.send_response(200 if valid else 400)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(b"Return to Veyra to finish sign-in." if valid else b"Invalid sign-in callback.")
-            if valid:
-                result.update({key: values[0] for key, values in query.items()})
-                arrived.set()
 
     with _CallbackServer(("127.0.0.1", 0), Callback) as server:
         server.timeout = 0.25
-        redirect = f"http://127.0.0.1:{server.server_port}/auth/callback"
+        redirect = inbox.redirect = f"http://127.0.0.1:{server.server_port}{CALLBACK_PATH}"
         url = authorize_url(redirect)
         check()
         on_url(url)
         deadline = time.monotonic() + timeout
-        while not arrived.is_set() and time.monotonic() < deadline:
+        while not inbox.arrived.is_set() and time.monotonic() < deadline:
             check()
             server.handle_request()
     check()
-    return (result if arrived.is_set() else None), redirect
+    return redirect

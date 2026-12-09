@@ -361,7 +361,10 @@ function refresh() {
     if (active) button.setAttribute("aria-current", "true"); else button.removeAttribute("aria-current");
   });
   const waiting = service.provider in SUBSCRIPTIONS && !service.connected;
-  const byCode = Boolean(waiting && service.code_shown_by);
+  // Every subscription sign-in ends with a paste: a code the service's page shows, or for
+  // ChatGPT the address of its last page, which only loads on the computer running Veyra.
+  const pasting = Boolean(waiting && service.pastes);
+  const address = service.pastes === "address";
   const linkReady = Boolean(waiting && service.sign_in_url);
   $$("[data-signin-link]").forEach(link => {
     link.hidden = !linkReady;
@@ -378,12 +381,14 @@ function refresh() {
   });
   $$("[data-signin-help]").forEach(help => {
     help.hidden = !waiting;
-    help.textContent = byCode
-      ? "Sign in in any browser, on any device. " + service.code_shown_by + " then shows a code to paste here."
-      : "This sign-in finishes only in a browser on the computer running Veyra, where Veyra opened it.";
+    help.textContent = address
+      ? "Sign in in any browser, on any device. On the computer running Veyra it then finishes on its own; "
+        + "anywhere else the last page won’t load, so paste its address here."
+      : "Sign in in any browser, on any device. " + (service.code_shown_by || "The sign-in page")
+        + " then shows a code to paste here.";
   });
   // Only the newest sign-in entry waits, like its code box below.
-  const preparing = byCode && !linkReady;
+  const preparing = pasting && !linkReady;
   const waits = [...$$("[data-signin-wait]")];
   waits.forEach((button, index) => {
     button.hidden = !(preparing && index === waits.length - 1);
@@ -397,9 +402,11 @@ function refresh() {
   });
   const forms = [...$$("[data-code-form]")];
   forms.forEach((form, index) => {
-    const shown = Boolean(linkReady && byCode && index === forms.length - 1);
+    const shown = Boolean(linkReady && pasting && index === forms.length - 1);
     if (form.hidden === shown) form.hidden = !shown;
-    form.querySelector("label").textContent = "Sign-in code from " + (service.code_shown_by || "the sign-in page");
+    form.querySelector("label").textContent = address ? "Address of the page that didn’t load"
+      : "Sign-in code from " + (service.code_shown_by || "the sign-in page");
+    form.elements.code.placeholder = address ? "http://127.0.0.1:…/auth/callback?code=…" : "Paste the code here";
     form.querySelector("button").disabled = saving.code || !form.elements.code.value.trim();
     form.elements.code.readOnly = saving.code;
   });
@@ -503,7 +510,7 @@ async function send(text, approvalId = null) {
 }
 
 async function sendSignInCode(form) {
-  // The code finishes the sign-in waiting for it and never enters the chat log.
+  // The code or address finishes the sign-in waiting for it and never enters the chat log.
   const field = form.elements.code;
   const problem = form.querySelector(".code-problem");
   const code = field.value.trim();
@@ -515,7 +522,7 @@ async function sendSignInCode(form) {
     const response = await fetch("/api/sign-in-code", {method: "POST", headers: headers(true),
       body: JSON.stringify({code})});
     const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || "Could not send the code.");
+    if (!response.ok) throw new Error(result.error || "Could not finish sign-in.");
     field.value = "";
   } catch (error) {
     problem.textContent = error.message;

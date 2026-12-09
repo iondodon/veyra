@@ -138,6 +138,7 @@ class ClaudeCode:
     """
 
     code_shown_by = "Claude"  # sign-in works from any device and ends with a code that Claude shows
+    pastes = "code"
 
     def __init__(self, claude_dir, env, tools_dir=None):
         self.override = env.get("VEYRA_CLAUDE_BIN") or None

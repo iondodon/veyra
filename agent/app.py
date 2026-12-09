@@ -170,11 +170,11 @@ class App:
         return 202, {"ok": True}
 
     def sign_in_code(self, payload):
-        """A code a sign-in page showed, pasted from any device. It finishes that sign-in and never
-        enters the chat log."""
+        """A code a sign-in page showed, or the address of ChatGPT's last sign-in page, pasted from
+        any device. It finishes that sign-in and never enters the chat log."""
         code = payload.get("code") if isinstance(payload, dict) else None
         if not isinstance(code, str) or not code.strip() or len(code) > 4096:
-            return 400, {"error": "Paste the code the sign-in page showed."}
+            return 400, {"error": "Paste the code or address the sign-in asked for."}
         try:
             self.conversation.enter_sign_in_code(code)
         except providers.ProviderError as error:

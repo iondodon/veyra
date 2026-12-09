@@ -136,6 +136,7 @@ class Antigravity:
     """
 
     code_shown_by = "Google"
+    pastes = "code"
 
     def __init__(self, directory, env, tools_dir=None):
         self.override = env.get("VEYRA_AGY_BIN") or None

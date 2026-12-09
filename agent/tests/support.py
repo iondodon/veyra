@@ -68,18 +68,22 @@ class FakeAccount:
 
 
 class FakeCodeAccount(FakeAccount):
-    """Claude's and Gemini's sign-in: the last page shows a code that the owner pastes back into Veyra."""
+    """Every subscription's sign-in: the owner pastes back what the last page gives, a code from
+    Claude or Google, or for ChatGPT that page's address. ``world.finish`` stands for ChatGPT
+    finishing on its own on the computer running Veyra."""
     GOOD_CODE = "good-code#state-1234"
+    GOOD_ADDRESS = "http://127.0.0.1:1455/auth/callback?code=good&state=state-1234"
 
     def __init__(self, world, service):
         super().__init__(world, service)
-        self.code_shown_by = {"claude": "Claude", "gemini_plan": "Google"}[service]
+        self.code_shown_by = {"claude": "Claude", "gemini_plan": "Google"}.get(service)
+        self.pastes = "address" if service == "chatgpt" else "code"
         self.waiting = False
 
     def login(self, on_url, cancelled, timeout=300, on_step=None):
         self.waiting = True
         try:
-            for text in self.world.steps:
+            for text in self.world.steps if self.pastes == "code" else []:  # ChatGPT downloads no client.
                 on_step(text)
             while not self.world.link_ready.wait(0.01):
                 if cancelled.is_set():
@@ -92,8 +96,9 @@ class FakeCodeAccount(FakeAccount):
         self.world.codes.append(text)
         if not self.waiting:
             raise ProviderError(f"No {conversation.NAMES[self.service]} sign-in is waiting for a code.")
-        if text.strip() != self.GOOD_CODE:
-            raise ProviderError(f"That isn't a {conversation.NAMES[self.service]} sign-in code.")
+        good = self.GOOD_ADDRESS if self.pastes == "address" else self.GOOD_CODE
+        if text.strip() != good:
+            raise ProviderError(f"That isn't a {conversation.NAMES[self.service]} sign-in {self.pastes}.")
         self.world.finish[self.service].set()
 
 
@@ -130,7 +135,7 @@ class World:
         return self.signed[name] if name in SUBSCRIPTIONS else bool(context.vault.api_key(name))
 
     def account(self, name, context):
-        return (FakeCodeAccount if name in ("claude", "gemini_plan") else FakeAccount)(self, name)
+        return FakeCodeAccount(self, name)
 
     @property
     def provider(self):

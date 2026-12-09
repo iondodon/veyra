@@ -78,12 +78,14 @@ a short rust line under it.
 
 ## Sign-in and sources
 
-- **Sign-in by code.** When a sign-in link works on any device (Claude, Gemini), the setup entry keeps
-  its Continue button and adds a sign-in code box under a hairline: a sans label naming who shows the
-  code ("Sign-in code from Google"), a mono input, because the content is a code, and an evergreen
-  "Finish sign-in" button. A problem appears under the row in rust, in plain words, and clears as the
-  owner types. Only the newest box shows while that sign-in waits for its code. The code never enters
-  the log. ChatGPT, whose link finishes only on the computer running Veyra, has no box.
+- **Sign-in by paste.** Every subscription's sign-in link works on any device, and Veyra never opens
+  a browser itself. The setup entry keeps its Continue button and adds a box under a hairline: a sans
+  label naming what to paste, a mono input, because the content is a code or an address, and an
+  evergreen "Finish sign-in" button. Claude and Gemini end with a code ("Sign-in code from Google").
+  ChatGPT's last page returns to the computer running Veyra, where it finishes on its own; anywhere
+  else that page doesn't load, so the box asks for its address ("Address of the page that didn't
+  load"). A problem appears under the row in rust, in plain words, and clears as the owner types.
+  Only the newest box shows while that sign-in waits. What is pasted never enters the log.
 - **Waiting is never blank.** Until a sign-in's link exists (the official client may be downloading
   for a minute or two), its Continue button stands dimmed in place with a moss line under it saying
   what Veyra is doing: "Downloading Claude Code: 48 of 112 MB", "Starting Claude sign-in…". The
