@@ -15,13 +15,15 @@ from support import commit_all, free_port, git, make_repository, process_exists,
 from lifecycle import acquire_lock
 
 OPAQUE_START = ('#!/bin/sh\n[ "$#" = 0 ] || exit 99\necho "$$" > "$VEYRA_TEST_PID_FILE"\n'
-                'echo opaque-process\necho "socket=$VEYRA_SOCKET"\nexec sleep 120\n')
+                'echo opaque-process\necho "ports=$VEYRA_WEB_PORT,$VEYRA_RECOVERY_PORT"\n'
+                'echo ready > "/dev/fd/$VEYRA_READY_FD"\nexec sleep 120\n')
 
 
 class SupervisorProcessTests(unittest.TestCase):
     def setUp(self):
         self.root = make_repository(self, OPAQUE_START, with_supervisor=True)
-        self.port = free_port()
+        self.port = free_port()  # Recovery's; nothing listens on the agent's.
+        self.web_port = free_port()
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.pid_file = Path(scratch.name) / "agent.pid"
@@ -31,7 +33,7 @@ class SupervisorProcessTests(unittest.TestCase):
         process = subprocess.Popen(
             [sys.executable, str(self.root / "supervisor/supervisor")],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            env={**os.environ, "VEYRA_WEB_PORT": str(port or self.port),
+            env={**os.environ, "VEYRA_RECOVERY_PORT": str(port or self.port), "VEYRA_WEB_PORT": str(self.web_port),
                  "VEYRA_TEST_PID_FILE": str(self.pid_file)})
         self.addCleanup(self.terminate, process)
         return process
@@ -42,14 +44,14 @@ class SupervisorProcessTests(unittest.TestCase):
             process.kill()
         process.communicate()
 
-    def api(self, path="/supervisor/api/recovery", payload=None):
+    def api(self, path="/api/recovery", payload=None):
         if self.cookie is None:
             self.cookie = self.claim()
         return json.loads(self.http(path, payload, {"Cookie": self.cookie})[2])
 
     def claim(self):
         """Set the fresh repository's first password, as its first visitor; return that session."""
-        status, headers, _ = self.http("/supervisor/api/password", {"new_password": "supervisor test"})
+        status, headers, _ = self.http("/api/password", {"new_password": "supervisor test"})
         if status != 200:
             raise OSError(f"couldn't set the first password ({status})")
         return headers["Set-Cookie"].split(";")[0]
@@ -93,9 +95,10 @@ class SupervisorProcessTests(unittest.TestCase):
 
         state = self.wait_for(lambda s: s["ready"] and s["last_working"] == first)
         self.assertIn("opaque-process", state["diagnostics"])
-        self.assertIn(f"socket={self.root / 'state/run/veyra.sock'}", state["diagnostics"])
-        self.assertEqual((self.root / "state/run").stat().st_mode & 0o777, 0o700)
-        self.assertFalse(state["answering"], "This stand-in agent never listens on its socket.")
+        self.assertIn(f"ports={self.web_port},{self.port}", state["diagnostics"])
+        self.assertTrue(state["running"])
+        self.assertEqual(state["agent_port"], self.web_port)
+        self.assertFalse((self.root / "state/run").exists(), "No socket: the agent's traffic isn't the supervisor's.")
         log = self.root / "state/supervisor/supervisor.log"
         self.assertEqual(log.stat().st_mode & 0o777, 0o600)
         self.assertIn("opaque-process", log.read_text())
@@ -110,9 +113,9 @@ class SupervisorProcessTests(unittest.TestCase):
         broken = commit_all(self.root, "broken")
         self.wait_for(lambda s: "exited with code 7" in (s["error"] or "") and "broken" in s["diagnostics"])
 
-        preview = self.api("/supervisor/api/recovery/preview", {"action": "restore"})
+        preview = self.api("/api/recovery/preview", {"action": "restore"})
         self.assertEqual(preview["target"], first)
-        self.assertEqual(self.api("/supervisor/api/recovery/action",
+        self.assertEqual(self.api("/api/recovery/action",
                                   {"action": "restore", "token": preview["token"], "confirmed": True}), {"ok": True})
         state = self.wait_for(lambda s: s["ready"] and s["revision"] not in (first, broken))
         self.assertEqual(git(self.root, "rev-parse", "HEAD^"), broken)
@@ -120,14 +123,24 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertIsNone(state["error"])
 
         write(self.root, "agent/START", "uncommitted draft\n")
-        self.api("/supervisor/api/recovery/action", {"action": "retry"})
-        self.wait_for(lambda s: not s["ready"] and not s["busy"] and "uncommitted" in (s["error"] or ""))
+        self.api("/api/recovery/action", {"action": "retry"})
+        self.wait_for(lambda s: not s["running"] and not s["busy"] and "uncommitted" in (s["error"] or ""))
 
         supervisor.send_signal(signal.SIGTERM)
         out, err = supervisor.communicate(timeout=10)
         self.assertEqual(supervisor.returncode, 0)
         self.assertEqual(err, b"")
-        self.assertIn(f"Open Veyra at http://localhost:{self.port}".encode(), out)
+        self.assertIn(f"recovery is at http://localhost:{self.port}".encode(), out)
+        self.assertIn(f"Veyra opens at http://localhost:{self.web_port}".encode(), out)
+
+    def test_the_ports_must_be_numbers_and_differ(self):
+        for env in ({"VEYRA_RECOVERY_PORT": "nope"}, {"VEYRA_WEB_PORT": "70000"},
+                    {"VEYRA_WEB_PORT": "4000", "VEYRA_RECOVERY_PORT": "4000"}):
+            with self.subTest(env=env):
+                process = subprocess.run([sys.executable, str(self.root / "supervisor/supervisor")],
+                                         capture_output=True, timeout=10, env={**os.environ, **env})
+                self.assertEqual(process.returncode, 1)
+                self.assertIn(b"Veyra couldn't start", process.stderr)
 
     def test_sigint_stops_the_agent_and_releases_the_lock(self):
         supervisor = self.launch()

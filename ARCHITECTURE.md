@@ -2,11 +2,12 @@
 
 Veyra has two programs that live in this repository:
 
-- **The supervisor** (`supervisor/`) runs the agent from the checked-out Git commit, restarts it when
-  `HEAD` changes, and is Veyra's front door on port 3000: it signs every browser in, serves the recovery
-  page, and passes everything else to the agent. It never imports agent code.
-- **The agent** (`agent/`) is the web app behind the front door, the conversation with the model, and
-  the connections to the six services. Veyra rewrites this part of itself.
+- **The supervisor** (`supervisor/`) manages versions: it runs the agent from the checked-out Git
+  commit, restarts it when `HEAD` changes, and serves the recovery page on its own port, 3001, with its
+  own password. It never imports agent code and never touches the agent's traffic, so it stays the
+  same whatever shape the agent takes.
+- **The agent** (`agent/`) is Veyra itself: its web app and sign-in on port 3000, the conversation with
+  the model, and the connections to the six services. Veyra rewrites this part of itself.
 
 Nothing outside the Python standard library is needed except `PyJWT[crypto]`, which verifies
 ChatGPT sign-in tokens. `agent/START` keeps a virtual environment in `.venv/` for it, installing pip
@@ -21,28 +22,32 @@ The supervisor knows only this much about the agent:
 2. `agent/START` is an executable that the supervisor runs with no arguments, in its own process
    group, with `agent/` as the working directory. Its stdout and stderr are diagnostics, shown on the
    recovery page.
-3. The agent stops on SIGTERM within five seconds, or it is killed.
-4. The agent serves HTTP only on the Unix socket named by `VEYRA_SOCKET` (`state/run/veyra.sock`, in a
-   0700 folder), which browsers can't reach. Every request on it comes from a signed-in browser, and
-   the agent treats them all the same. The agent leaves `/sign-in`, `/recovery` and `/supervisor/` to
-   the front door.
+3. Its environment carries `VEYRA_WEB_PORT` (3000 unless set: where the owner expects Veyra),
+   `VEYRA_RECOVERY_PORT` (where the recovery page is) and `VEYRA_READY_FD`, a pipe on which the agent
+   writes the line `ready` once it serves.
+4. The agent stops on SIGTERM within five seconds, or its process group is killed.
 
-A new commit is a new version: the supervisor stops the running agent and starts the new one. If the
-agent keeps running for ten seconds, its commit is recorded as the last working version, which the
-recovery page can restore.
+Everything else is the agent's own: its address, its pages, its sign-in, its protocols. The supervisor
+never reads the agent's traffic, so anything the agent grows into needs nothing from the supervisor.
+
+A new commit is a new version: the supervisor stops the running agent and starts the new one. A
+version that says `ready` and keeps running for ten seconds is recorded as the last working version,
+which the recovery page can restore. A version that never says `ready` keeps running but is never
+recorded as working; after a minute the supervisor notes that in its log. The supervisor doesn't go
+back to an older version on its own: the owner decides that on the recovery page.
 
 ## Supervisor modules
 
 | File | Job |
 |---|---|
-| `supervisor` | Entry point: the single-instance lock, the front door, then the main loop. |
-| `lifecycle.py` | Validates each new commit, starts and stops `agent/START`, restarts it after a crash. |
+| `supervisor` | Entry point: the single-instance lock, the recovery server, then the main loop. |
+| `lifecycle.py` | Validates each new commit, starts and stops `agent/START`, listens for `ready`, restarts it after a crash. |
 | `repository.py` | Read-only Git questions: the checked-out commit and changes under `agent/`. |
 | `recovery.py` | Retry, discard and restore, each confirmed through a short-lived preview. |
-| `front_door.py` | Port 3000: host and origin checks, sign-in, the recovery page and its API, and passing requests to the agent's socket. While the agent doesn't answer, pages get the recovery page. |
-| `access.py` | Veyra's password, signed session cookies and the soft lock. |
+| `recovery_server.py` | Port 3001: host and origin checks, recovery's sign-in, and the recovery page and its API. Nothing else. |
+| `access.py` | The recovery password, signed session cookies (`veyra_recovery`) and the soft lock. |
 | `journal.py` | Diagnostics for the page and `supervisor.log`. |
-| `page/` | The recovery and sign-in pages. They use no agent files, so they work when the agent can't start. |
+| `page/` | Recovery's page and its sign-in page. They use no agent files, so they work when the agent can't start. |
 
 ## State
 
@@ -50,10 +55,9 @@ recovery page can restore.
 
 | Path | Owner | Holds |
 |---|---|---|
-| `state/supervisor/` | supervisor | `lock` (one supervisor per repository), `supervisor.log`, `last_working.json`, `access.json` (the password hash, the session key and the soft lock; 0600; deleting it forgets the password) |
-| `state/run/` | supervisor | `veyra.sock`, the agent's socket. Private to the owner (0700/0600). |
+| `state/supervisor/` | supervisor | `lock` (one supervisor per repository), `supervisor.log`, `last_working.json`, `access.json` (the recovery password's hash, the session key and the soft lock; 0600; deleting it forgets the recovery password) |
 | `state/veyra.db` | agent | The chat log and settings (chosen service). No secrets. |
-| `state/secrets/` | agent | `vault.db`: API keys and ChatGPT tokens. `claude/`: Claude Code's own sign-in. `gemini/`: the Antigravity CLI's private home with its Google sign-in. Private to the owner (0700/0600). |
+| `state/secrets/` | agent | `sign-in.json`: Veyra's password hash, session key and soft lock (deleting it forgets Veyra's password). `vault.db`: API keys and ChatGPT tokens. `claude/`: Claude Code's own sign-in. `gemini/`: the Antigravity CLI's private home with its Google sign-in. Private to the owner (0700/0600). |
 | `state/tools/` | agent | Official clients Veyra downloaded: `claude-code/` and `antigravity/`, each a version folder and a `current` file naming it. No secrets. |
 
 Never read, print or copy anything under `state/secrets/`.
@@ -62,7 +66,8 @@ Never read, print or copy anything under `state/secrets/`.
 
 | Module | Job |
 |---|---|
-| `app.py` | Entry point. Wires the store, vault, conversation and web server; runs messages one at a time; `--self-test`. |
+| `app.py` | Entry point. Wires the store, vault, conversation, sign-in and web server; says `ready`; runs messages one at a time; `--self-test`. |
+| `access.py` | Veyra's password, signed session cookies (`veyra_session`) and the soft lock, in `state/secrets/sign-in.json`. |
 | `store.py` | `Store`: the chat log (events) and settings in `state/veyra.db`. |
 | `vault.py` | `Vault`: secrets in `state/secrets/vault.db`, API keys, redaction of keys from text. |
 | `conversation.py` | `Conversation`: what Veyra does with each message: setup phrases, choosing a service, sign-in, approvals, running commands, asking the model. |
@@ -71,7 +76,7 @@ Never read, print or copy anything under `state/secrets/`.
 | `cancellation.py` | Stopping the message being handled: blocking work registers how to end itself (kill a process group, shut down a socket), and `Cancelled` is raised where it was waiting. |
 | `host_browser.py` | Opens the ChatGPT sign-in link in a browser on the computer running Veyra. |
 | `release_notes.py` | Validates `release_notes.json`, shown once each new version is ready. |
-| `server.py` | The HTTP server on the agent's Unix socket: pages, JSON API, update monitor injection. |
+| `server.py` | The HTTP server on `VEYRA_WEB_PORT`: host and origin checks, sign-in, pages, JSON API, update monitor injection. |
 | `providers/` | The six services behind one interface (below). |
 | `web/` | The chat page, its styles and scripts, fonts, and `updates.js`. |
 
@@ -124,42 +129,52 @@ or Settings → Web search) is passed with every request. Changing it calls `for
 history with search calls in it may not replay without the search tool. `reply.search` reaches the
 chat log as the reply's `search` field, which the page lists under the reply.
 
-## Front door
+## Signing in
 
-Port 3000 on every interface (`VEYRA_WEB_PORT` changes it). Hosts must be IP addresses or `localhost`,
-never DNS names, and POSTs must come from the page's own origin. Every browser, the computer running
-Veyra included, signs in with Veyra's password and then carries an HttpOnly, SameSite=Strict session
-cookie for 30 days; without it, pages redirect to `/sign-in` and API calls get 401. There is no default
-password: while none exists, `/sign-in` asks the first visitor to set one, and that browser is signed
-in. Five wrong passwords in a row lock sign-in for five minutes, doubling up to an hour; the lock runs
-out on its own.
+Veyra and recovery each have their own password, sign-in and session cookie (`veyra_session` and
+`veyra_recovery`: browsers send cookies to every port of a host, so the names must differ). Both follow
+the same rules. Each listens on every interface. Hosts must be IP addresses or `localhost`, never DNS
+names, and POSTs must come from the page's own origin. Every browser, the computer running Veyra
+included, signs in and then carries an HttpOnly, SameSite=Strict session cookie for 30 days; without
+it, pages redirect to `/sign-in` and API calls get 401. There is no default password: while none
+exists, `/sign-in` asks the first visitor to set one, and that browser is signed in. Five wrong
+passwords in a row lock sign-in for five minutes, doubling up to an hour; the lock runs out on its own.
+
+Both serve the same sign-in routes:
 
 | Route | Purpose |
 |---|---|
 | `GET /sign-in` | The sign-in page. Open to everyone, like its script, styles and the two routes below. |
-| `GET /supervisor/api/access` | `{signed_in, password_set, locked_until}`. |
-| `POST /supervisor/api/sign-in` | `{password}`. Sets the session cookie. |
-| `POST /supervisor/api/sign-out` | `{}`. Ends this browser's session. |
-| `POST /supervisor/api/password` | `{new_password, current_password?}`. Open to anyone while there is no password, which sets the first one; after that it needs a session and the current password. Every other browser is signed out; the caller gets a fresh session. |
-| `GET /recovery` | The recovery page. |
-| `GET /supervisor/api/recovery` | The supervisor's status and `answering` (the agent answers on its socket). |
-| `POST /supervisor/api/recovery/preview` and `/action` | Retry, discard and restore, each confirmed through a short-lived preview. |
-| Anything else | Passed to the agent's socket with only `Content-Type`, `Accept`, `Accept-Language`, `User-Agent`, the conditional headers and `Range`/`If-Range`. Bodies stream both ways (up to 1 GiB in). Cookies and credentials stay at the front door. When the agent doesn't answer, a page request gets the recovery page (503), which reloads into the chat once the agent answers; API calls get 503. |
+| `GET /api/access` | `{signed_in, password_set, locked_until}`. |
+| `POST /api/sign-in` | `{password}`. Sets the session cookie. |
+| `POST /api/sign-out` | `{}`. Ends this browser's session. |
+| `POST /api/password` | `{new_password, current_password?}`. Open to anyone while there is no password, which sets the first one; after that it needs a session and the current password. Every other browser is signed out; the caller gets a fresh session. |
+
+## Recovery API
+
+Port 3001 (`VEYRA_RECOVERY_PORT` changes it); it serves nothing but these and the sign-in routes.
+
+| Route | Purpose |
+|---|---|
+| `GET /` | The recovery page. |
+| `GET /api/recovery` | The supervisor's status: `running`, `ready`, `busy`, `error`, the revisions, uncommitted changes, recent diagnostics and `agent_port`. |
+| `POST /api/recovery/preview` and `/action` | Retry, discard and restore, each confirmed through a short-lived preview. |
 
 ## Web API
 
-The agent's routes, reached through the front door by any signed-in browser.
+The agent's routes on port 3000. Without a session only the sign-in routes, the sign-in page and the
+files it needs, `/api/version`, `/updates.js` and `/_health` answer.
 
 | Route | Purpose |
 |---|---|
 | `GET /` and assets | The chat page. Every HTML response gets the update monitor injected. |
-| `GET /api/events?after=N` | Chat events after id `N` in this session, plus status. |
+| `GET /api/events?after=N` | Chat events after id `N` in this session, plus status (`recovery_port` says where recovery is). |
 | `GET /api/version` | `{ready, ui_version}` for the update monitor. |
 | `GET /_health` | `{ready, busy}`. |
-| `GET /api/keys` | Which API keys are saved, and whether this client may save one. |
+| `GET /api/keys` | Which API keys are saved. |
 | `POST /api/messages` | `{text, approval_id?}`. |
 | `POST /api/cancel` | `{}`. Stops the message being handled; 409 when Veyra is idle. Status shows `stopping` and `working_seconds`. |
-| `POST /api/keys` | `{provider, key}`. Local clients only. |
+| `POST /api/keys` | `{provider, key}`. |
 | `POST /api/sign-in-code` | `{code}`. The code a Claude or Google sign-in page showed, for the sign-in waiting for one; 409 says why it wasn't accepted. It never enters the chat log. |
 | `POST /api/web-search` | `{enabled}`: the Settings → Web search switch. Saves the setting `/search on` and `/search off` change, without a chat message; 409 while Veyra works or a command request waits. |
 

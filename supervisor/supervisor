@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Run the agent stored in the repository's checked-out Git commit, behind one front door.
+"""Run the agent stored in the repository's checked-out Git commit, and keep a way back.
 
-Usage: supervisor/supervisor (no arguments). VEYRA_WEB_PORT sets the port Veyra
-is opened on (default 3000), on every interface. The agent serves only on the
-Unix socket state/run/veyra.sock; the front door passes requests to it. This
-file and its modules use only the Python standard library and never import
-agent code.
+Usage: supervisor/supervisor (no arguments). The supervisor serves only the recovery page, on port
+3001 of every interface unless VEYRA_RECOVERY_PORT says otherwise. It never touches the agent's
+traffic. The agent gets VEYRA_WEB_PORT (3000 unless set; where the owner expects to open Veyra),
+VEYRA_RECOVERY_PORT (to link to recovery) and VEYRA_READY_FD (see lifecycle.py), and serves whatever
+it likes. This file and its modules use only the Python standard library and never import agent code.
 """
 
 import os
@@ -19,13 +19,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from access import Access
-from front_door import FrontDoor
 from journal import Journal
 from lifecycle import Lifecycle, SupervisorError, acquire_lock
 from recovery import Recovery
+from recovery_server import RecoveryServer
 from repository import Repository
 
-DEFAULT_PORT = 3000
+DEFAULT_WEB_PORT = 3000
+DEFAULT_RECOVERY_PORT = 3001
 
 
 class Shutdown:
@@ -40,22 +41,11 @@ class Shutdown:
         self.signum = signum
 
 
-def web_port() -> int:
-    value = os.environ.get("VEYRA_WEB_PORT", str(DEFAULT_PORT))
+def port_setting(name, default) -> int:
+    value = os.environ.get(name, str(default))
     if not value.isdigit() or not 0 < int(value) < 65536:
-        raise SupervisorError(f"VEYRA_WEB_PORT must be a port number, not {value!r}")
+        raise SupervisorError(f"{name} must be a port number, not {value!r}")
     return int(value)
-
-
-def socket_directory(root) -> Path:
-    """state/run, private to the owner: only the owner's programs may reach the agent's socket."""
-    directory = root / "state" / "run"
-    try:
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        directory.chmod(0o700)
-    except OSError as exc:
-        raise SupervisorError(f"could not prepare {directory}: {exc}") from None
-    return directory
 
 
 def main() -> int:
@@ -66,9 +56,11 @@ def main() -> int:
     root = HERE.parent
     state_dir = root / "state" / "supervisor"
     try:
-        port = web_port()
+        web_port = port_setting("VEYRA_WEB_PORT", DEFAULT_WEB_PORT)
+        recovery_port = port_setting("VEYRA_RECOVERY_PORT", DEFAULT_RECOVERY_PORT)
+        if web_port == recovery_port:
+            raise SupervisorError("VEYRA_WEB_PORT and VEYRA_RECOVERY_PORT must differ")
         lock = acquire_lock(state_dir)
-        agent_socket = socket_directory(root) / "veyra.sock"
     except SupervisorError as exc:
         print(f"Veyra couldn't start: {exc}", file=sys.stderr)
         return 1
@@ -77,17 +69,19 @@ def main() -> int:
     try:
         repo = Repository(root)
         recovery = Recovery(repo, state_dir, journal)
-        lifecycle = Lifecycle(repo, journal, recovery, {**os.environ, "VEYRA_SOCKET": str(agent_socket)})
+        agent_env = {**os.environ, "VEYRA_WEB_PORT": str(web_port), "VEYRA_RECOVERY_PORT": str(recovery_port)}
+        lifecycle = Lifecycle(repo, journal, recovery, agent_env)
         access = Access(state_dir / "access.json", journal=journal)
-        server = FrontDoor(recovery, lifecycle.status, access, agent_socket)
+        server = RecoveryServer(recovery, lifecycle.status, access, web_port)
         try:
-            port = server.start(port)
+            server.start(recovery_port)
         except OSError as exc:
-            message = f"Could not open Veyra on port {port}: {exc}"
+            message = f"Could not open recovery on port {recovery_port}: {exc}"
             journal.fail(message)
             print(message, file=sys.stderr)
             return 1
-        print(f"Open Veyra at http://localhost:{port} (recovery: http://localhost:{port}/recovery)", flush=True)
+        print(f"Veyra opens at http://localhost:{web_port} once it has started; "
+              f"recovery is at http://localhost:{recovery_port}", flush=True)
         journal.note(f"Supervisor started (pid {os.getpid()}).")
         try:
             lifecycle.run(shutdown)

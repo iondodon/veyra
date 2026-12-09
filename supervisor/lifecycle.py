@@ -1,9 +1,12 @@
 """Run the agent from the checked-out commit and follow HEAD.
 
 The agent is a black box: `agent/START` with no arguments, in its own process
-group, with VEYRA_SOCKET naming the Unix socket it serves HTTP on. A new HEAD
-is a new version. A version that keeps running for ten seconds becomes the last
-working version that recovery can restore.
+group. Whatever it serves and however it serves it is its own business. Its
+only duty here is to say when it is ready: VEYRA_READY_FD names a pipe it
+writes the line "ready" to. A new HEAD is a new version. A version that has
+said it is ready and keeps running for ten seconds becomes the last working
+version that recovery can restore. SIGTERM stops it; after five seconds the
+whole process group is killed.
 """
 
 import fcntl
@@ -17,6 +20,9 @@ import time
 from recovery import RecoveryError
 from repository import GitError
 
+READY_FD = "VEYRA_READY_FD"
+READY_LINE_BYTES = 64
+QUIET_AFTER_SECONDS = 60.0  # When a version that hasn't said it is ready gets a note in the log.
 POLL_INTERVAL_SECONDS = 0.25
 RESTART_DELAY_SECONDS = 1.0
 STOP_TIMEOUT_SECONDS = 5.0
@@ -85,13 +91,24 @@ class AgentProcess:
     """One run of agent/START and everything in its process group."""
 
     def __init__(self, agent_dir: Path, on_line, env=None):
-        self.popen = subprocess.Popen(
-            [str(agent_dir / "START")], cwd=agent_dir, start_new_session=True, env=env,
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, encoding="utf-8", errors="backslashreplace")
+        # A fresh pipe for each run, so only this run can say it is ready.
+        read_end, write_end = os.pipe()
+        try:
+            self.popen = subprocess.Popen(
+                [str(agent_dir / "START")], cwd=agent_dir, start_new_session=True,
+                env={**(os.environ if env is None else env), READY_FD: str(write_end)}, pass_fds=(write_end,),
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                text=True, encoding="utf-8", errors="backslashreplace")
+        except BaseException:
+            os.close(read_end)
+            raise
+        finally:
+            os.close(write_end)
         self.pid = self.popen.pid
+        self.said_ready = threading.Event()
         self._group_gone = False
         threading.Thread(target=self._relay, args=(on_line,), daemon=True).start()
+        threading.Thread(target=self._listen, args=(read_end,), daemon=True).start()
 
     def _relay(self, on_line) -> None:
         with self.popen.stdout as output:
@@ -99,8 +116,18 @@ class AgentProcess:
                 if line.strip():
                     on_line(line.rstrip())
 
+    def _listen(self, read_end) -> None:
+        """Wait for "ready" until every copy of the pipe's other end is closed."""
+        with os.fdopen(read_end, "rb") as signals:
+            for line in iter(lambda: signals.readline(READY_LINE_BYTES), b""):
+                if line.strip() == b"ready":
+                    self.said_ready.set()
+
     def running(self) -> bool:
         return self.popen.poll() is None
+
+    def ready(self) -> bool:
+        return self.said_ready.is_set() and self.running()
 
     @property
     def returncode(self):
@@ -156,6 +183,8 @@ class Lifecycle:
         self.active_revision = None
         self.started_at = None
         self.proven = False
+        self.announced = False
+        self.quiet_noted = False
         self.restart_at = None
         self.rejected = None
         self.switching = False
@@ -192,7 +221,8 @@ class Lifecycle:
             revision, changes = self.repo.head(), self.repo.agent_changes()
         except GitError as exc:
             revision, changes, error = None, [], f"Veyra couldn't read its current version: {exc}"
-        return {"ready": agent is not None and agent.running(),
+        return {"running": agent is not None and agent.running(),
+                "ready": agent is not None and agent.ready(),
                 "busy": self.switching or self.recovery.busy,
                 "error": error or self.journal.error,
                 "revision": revision,
@@ -229,8 +259,18 @@ class Lifecycle:
             self._unreadable = message
             return
         self._unreadable = None
-        if (not self.proven and self.agent is not None and self.agent.running()
-                and time.monotonic() - self.started_at >= WORKING_AFTER_SECONDS):
+        agent = self.agent
+        if agent is None or not agent.running():
+            return
+        uptime = time.monotonic() - self.started_at
+        if agent.said_ready.is_set() and not self.announced:
+            self.announced = True
+            self.journal.note(f"The agent at {self.active_revision[:12]} says it is ready.")
+        if not self.announced and not self.quiet_noted and uptime >= QUIET_AFTER_SECONDS:
+            self.quiet_noted = True
+            self.journal.note(f"The agent at {self.active_revision[:12]} has run for {QUIET_AFTER_SECONDS:g} seconds "
+                              f"without saying it is ready on {READY_FD}; it isn't recorded as working until it does.")
+        if not self.proven and self.announced and uptime >= WORKING_AFTER_SECONDS:
             self.proven = True
             try:
                 self.recovery.mark_working(self.active_revision)
@@ -285,6 +325,8 @@ class Lifecycle:
             self.active_revision = revision
             self.started_at = time.monotonic()
             self.proven = False
+            self.announced = False
+            self.quiet_noted = False
             self.rejected = None
             if not restarting:
                 self.journal.clear_error()

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#e9efeb">
+  <title>Sign in to Veyra</title>
+  <link rel="icon" type="image/svg+xml" href="/veyra-icon.svg">
+  <link rel="stylesheet" href="/chat.css">
+  <script src="/sign-in.js" defer></script>
+</head>
+<body class="sign-in-page">
+  <header class="topbar">
+    <span class="brand"><img class="mark" src="/veyra-icon.svg" alt="" width="28" height="28">Veyra</span>
+  </header>
+
+  <main>
+    <section class="panel" aria-labelledby="title">
+      <h1 id="title">Sign in to Veyra</h1>
+      <p id="description" class="voice">Enter Veyra’s password to use it in this browser.</p>
+
+      <form id="setup" class="sign-in setup" hidden>
+        <div class="field">
+          <label for="new-password">New password <span class="quiet">(at least 8 characters)</span></label>
+          <input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="256" required aria-describedby="setup-problem">
+        </div>
+        <div class="field">
+          <label for="confirm-password">Confirm password</label>
+          <input id="confirm-password" type="password" autocomplete="new-password" minlength="8" maxlength="256" required aria-describedby="setup-problem">
+        </div>
+        <p id="setup-problem" class="problem" role="alert"></p>
+        <p class="actions"><button id="set-password" type="submit">Set password</button></p>
+      </form>
+
+      <form id="sign-in" class="sign-in" hidden>
+        <label for="password">Password</label>
+        <div class="sign-in-row">
+          <input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required aria-describedby="problem">
+          <button id="submit" type="submit">Sign in</button>
+        </div>
+        <p id="problem" class="problem" role="alert"></p>
+      </form>
+    </section>
+    <p id="footnote" class="footnote" hidden>This browser stays signed in for 30 days, or until the password changes.</p>
+  </main>
+</body>
+</html>

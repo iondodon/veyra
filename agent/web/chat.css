@@ -255,5 +255,32 @@ dialog::backdrop{background:#0e221e66}
   .menu-head{padding-top:18px}
   dialog{padding:22px}
 }
+/* ---------- Sign-in: one narrow paper panel on fog (DESIGN.md, Access) ---------- */
+.sign-in-page main{max-width:31rem;margin:0 auto;padding:56px 24px 48px}
+.sign-in-page .panel{padding:36px 40px 30px;background:var(--paper);border:1px solid var(--line);border-radius:16px}
+.sign-in-page h1{margin:0 0 12px;font:700 39px/1.05 var(--display);color:var(--evergreen);text-wrap:balance}
+.sign-in-page .voice{margin:0;font:400 17px/1.65 var(--serif);color:var(--moss)}
+.sign-in{margin-top:26px}
+.sign-in .field{margin-top:18px}
+.sign-in .field:first-child{margin-top:0}
+.sign-in label{display:block;margin:0 0 7px;font-size:14px;font-weight:600}
+.sign-in label .quiet{font-weight:400;color:var(--moss)}
+.sign-in input{width:100%;min-width:0;min-height:44px;padding:10px 12px;border:1px solid var(--control);border-radius:10px;background:var(--paper);color:var(--ink);font:400 16px/1.3 var(--sans)}
+.sign-in input:focus-visible{outline:3px solid #36b99566;outline-offset:0;border-color:var(--evergreen)}
+.sign-in input:disabled{opacity:.55}
+.sign-in-row{display:flex;gap:10px}
+.sign-in-row input{flex:1}
+.sign-in button{flex-shrink:0;min-height:44px;padding:9px 18px;border:1px solid var(--evergreen);border-radius:10px;background:var(--evergreen);color:var(--paper);font:600 15px/1.3 var(--sans)}
+.sign-in button:hover:not(:disabled){background:var(--evergreen-2)}
+.sign-in button:disabled{opacity:.45}
+.sign-in .actions{margin:22px 0 0}
+.sign-in .problem{margin:10px 0 0;color:var(--rust);font-size:14px;overflow-wrap:anywhere}
+.sign-in .problem:empty{margin:0}
+.sign-in-page .footnote{margin:16px 4px 0;font-size:13px;color:var(--moss)}
+@media (max-width:540px){
+  .sign-in-page main{padding:28px 16px 40px}
+  .sign-in-page .panel{padding:28px 22px 24px}
+  .sign-in-row{flex-direction:column}
+}
 @keyframes sheet{from{transform:translateY(24px);opacity:0}to{transform:none;opacity:1}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;transition:none !important}}

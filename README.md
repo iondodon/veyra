@@ -13,7 +13,8 @@ Requires Python 3 with `venv`.
 
 `agent/START` prepares Python's environment, installing pip first if the system's Python has none.
 
-Open **http://localhost:3000** and set Veyra's password right away (see [Signing in](#signing-in)).
+Open **http://localhost:3000** and set Veyra's password right away, then open
+**http://localhost:3001** and set the recovery password (see [Signing in](#signing-in)).
 In **Settings**, choose a ChatGPT, Claude or Gemini subscription, or the OpenAI, Anthropic or Gemini
 API. There is no default service and Veyra never switches to API billing on its own. Save API keys
 only in **Settings → API keys**, never in chat.
@@ -40,25 +41,29 @@ stopped reply or command output.
 
 ## Signing in
 
-Every browser signs in with Veyra's password, the computer running Veyra included. There is no
-default: the first person to open Veyra sets it, so open it and set the password right after starting
-Veyra. Anyone who reaches the address before you could set it instead, so don't start Veyra for the
-first time on a network you share with people you don't trust.
+Veyra and recovery have separate passwords, and every browser signs in to each, the computer running
+Veyra included. There is no default: the first person to open each address sets its password, so set
+both right after starting Veyra. Anyone who reaches an address before you could set it instead, so
+don't start Veyra for the first time on a network you share with people you don't trust.
 
-On other devices, open `http://COMPUTER_IP:3000`. A browser stays signed in for 30 days, or until the
-password changes; **Settings → Change password** signs out every other browser. Five wrong passwords
-lock sign-in for five minutes, doubling up to an hour, and the lock simply runs out. To forget a lost
-password, delete `state/supervisor/access.json`; the next visitor sets a new one. HTTP is unencrypted,
-so use an encrypted tunnel such as Tailscale on networks you don't trust, above all for API keys.
+On other devices, open `http://COMPUTER_IP:3000` for Veyra and `http://COMPUTER_IP:3001` for recovery;
+a firewall must let both ports through. A browser stays signed in for 30 days, or until the password
+changes; changing a password signs out every other browser (Veyra's is in **Settings → Change
+password**). Five wrong passwords lock sign-in for five minutes, doubling up to an hour, and the lock
+simply runs out. To forget a lost password, delete `state/secrets/sign-in.json` for Veyra's or
+`state/supervisor/access.json` for recovery's; the next visitor sets a new one. HTTP is unencrypted, so
+use an encrypted tunnel such as Tailscale on networks you don't trust, above all for API keys.
 
 ## Stop and recover
 
-Stop the supervisor with **Ctrl+C**. If a version won't start, Veyra's address shows the recovery page
-instead of the chat; it is also at **/recovery** and in Settings. Retry, discard uncommitted changes, or
-return to the last working version. Recovery works without the agent, in any signed-in browser.
+Stop the supervisor with **Ctrl+C**. If a version won't start, open recovery at port 3001 (Settings
+links to it too). Retry, discard uncommitted changes, or return to the last working version. Recovery
+belongs to the supervisor, so it works even when Veyra itself can't start. The supervisor never goes
+back to an older version on its own.
 
 - `agent/`: the app and its connections to the services
-- `supervisor/`: starting, restarting and recovering the agent
+- `supervisor/`: starting, restarting and recovering the agent; it manages versions and never touches
+  Veyra's own traffic
 - `state/`: chat history, settings, credentials and the downloaded clients, ignored by Git
 - `workspace/`: a local development area, ignored by Git
 

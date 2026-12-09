@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from support import git, make_repository, process_exists, wait_until, write
+from support import LONG_RUNNING_START, git, make_repository, process_exists, wait_until, write
 
 from journal import Journal
 import lifecycle
@@ -129,7 +129,7 @@ class LifecycleTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def make(self, start="#!/bin/sh\necho started\nexec sleep 120\n"):
+    def make(self, start='#!/bin/sh\necho started\necho ready > "/dev/fd/$VEYRA_READY_FD"\nexec sleep 120\n'):
         self.root = make_repository(self, start)
         state = self.root / "state" / "supervisor"
         self.journal = Journal(state / "supervisor.log")
@@ -152,6 +152,20 @@ class LifecycleTests(unittest.TestCase):
             life.step()
         self.assertEqual(self.recovery.last_working, self.head())
         self.assertIn(self.head(), (self.root / "state/supervisor/last_working.json").read_text())
+        self.assertIn("says it is ready", "\n".join(self.journal.recent(10)))
+
+    def test_a_version_that_never_says_it_is_ready_is_never_recorded_as_working(self):
+        life = self.make(LONG_RUNNING_START)
+        with patch.object(lifecycle, "WORKING_AFTER_SECONDS", 0.1), patch.object(lifecycle, "QUIET_AFTER_SECONDS", 0.2):
+            life.step()
+            time.sleep(0.3)
+            life.step()
+            life.step()
+        self.assertTrue(life.agent.running())
+        self.assertFalse(life.status()["ready"])
+        self.assertIsNone(self.recovery.last_working)
+        notes = "\n".join(self.journal.recent(10))
+        self.assertEqual(notes.count("without saying it is ready on VEYRA_READY_FD"), 1)
 
     def test_new_head_stops_the_old_agent_and_starts_the_new_one(self):
         life = self.make()
@@ -230,9 +244,10 @@ class LifecycleTests(unittest.TestCase):
         life.step()
         self.assertTrue(wait_until(lambda: "started" in life.status()["diagnostics"]))
         status = life.status()
-        self.assertEqual(set(status), {"ready", "busy", "error", "revision", "active_revision",
+        self.assertEqual(set(status), {"running", "ready", "busy", "error", "revision", "active_revision",
                                        "last_working", "changes", "diagnostics"})
-        self.assertTrue(status["ready"])
+        self.assertTrue(status["running"])
+        self.assertTrue(wait_until(lambda: life.status()["ready"]))
         self.assertFalse(status["busy"])
         self.assertEqual(status["revision"], self.head())
         self.assertEqual(status["active_revision"], self.head())

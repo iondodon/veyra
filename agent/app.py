@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Veyra's agent: the web app behind the supervisor's front door, and the conversation behind it.
+"""Veyra's agent: its own web app and sign-in, and the conversation behind them.
 
-One worker thread handles chat messages in order. The web server only records messages,
+The supervisor starts this with VEYRA_WEB_PORT (where to serve), VEYRA_RECOVERY_PORT (where its
+recovery page is) and VEYRA_READY_FD (where to say "ready" once Veyra serves), and stops it with
+SIGTERM. One worker thread handles chat messages in order. The web server only records messages,
 queues them, reads the chat log and status, and can stop the message being handled.
 """
 
@@ -32,6 +34,7 @@ AGENT = Path(__file__).resolve().parent
 ROOT = AGENT.parent
 PROMPT = AGENT / "initial_prompt.md"
 MAX_MESSAGE = 20000
+DEFAULT_WEB_PORT = 3000
 
 
 def running_commit(root):
@@ -58,6 +61,8 @@ class App:
         self.vault = Vault(state / "secrets", env=env)
         self.commit = running_commit(root)
         self.notes = load_notes(root / "agent/release_notes.json")
+        recovery_port = env.get("VEYRA_RECOVERY_PORT", "")
+        self.recovery_port = int(recovery_port) if recovery_port.isdigit() else None
         # Every start is a new session: open pages reload, and earlier chat stays saved but hidden.
         self.session_id = secrets.token_hex(12)
         self.session_start = self.store.last_event_id()
@@ -126,7 +131,8 @@ class App:
         return {"ready": self.ready, "busy": self.busy, "working_seconds": working,
                 "stopping": bool(job and job.cancelled),
                 "approval_id": approval_id, "service": service,
-                "session_id": self.session_id, "ui_version": self.session_id, "commit": self.commit}
+                "session_id": self.session_id, "ui_version": self.session_id, "commit": self.commit,
+                "recovery_port": self.recovery_port}
 
     def events(self, after):
         start = max(after, self.session_start)
@@ -219,11 +225,12 @@ class App:
 
 def self_test():
     """Check that this version can start, without opening ports or calling any service."""
-    required = [ROOT / ".git", PROMPT, AGENT / "web/chat.html", AGENT / "web/updates.js", AGENT / "START"]
+    required = [ROOT / ".git", PROMPT, AGENT / "web/chat.html", AGENT / "web/sign-in.html", AGENT / "web/updates.js",
+                AGENT / "START"]
     missing = [str(path) for path in required if not path.exists()]
     if missing:
         return fail({"missing": missing})
-    import server  # noqa: F401  The web server must import before this version goes live.
+    import access, server  # noqa: F401, E401  Sign-in and the web server must import before this version goes live.
     try:
         load_notes(AGENT / "release_notes.json")
     except (ValueError, OSError) as error:
@@ -247,20 +254,43 @@ def fail(details):
     return 1
 
 
+def web_port():
+    value = os.environ.get("VEYRA_WEB_PORT", str(DEFAULT_WEB_PORT))
+    if not value.isdigit() or not 0 < int(value) < 65536:
+        raise SystemExit(f"VEYRA_WEB_PORT must be a port number, not {value!r}")
+    return int(value)
+
+
+def say_ready(descriptor):
+    """Tell the supervisor this version serves: write "ready" to the pipe it gave us, then close it."""
+    if not descriptor.isdigit():
+        return
+    try:
+        os.write(int(descriptor), b"ready\n")
+        os.close(int(descriptor))
+    except OSError as error:
+        print(f"Couldn't tell the supervisor Veyra is ready: {error}", file=sys.stderr, flush=True)
+
+
 def main(argv):
     if "--self-test" in argv:
         return self_test()
-    socket_path = os.environ.get("VEYRA_SOCKET")
-    if not socket_path:
-        print("Start Veyra with supervisor/supervisor: it gives the agent its socket (VEYRA_SOCKET) "
-              "and is the address you open.", file=sys.stderr, flush=True)
-        return 2
+    from access import Access
     from server import WebServer
+    # Only this process may answer on the pipe; nothing Veyra runs inherits it or its name.
+    ready = os.environ.pop("VEYRA_READY_FD", "")
+    port = web_port()
     app = App()
-    web = WebServer(app, socket_path)
-    # The supervisor stops each version with SIGTERM: leave through `finally`, removing the socket.
+    access = Access(ROOT / "state/secrets/sign-in.json", note=lambda message: print(message, flush=True))
+    try:
+        web = WebServer(app, access, port)
+    except OSError as error:
+        print(f"Veyra couldn't listen on port {port}: {error}", file=sys.stderr, flush=True)
+        return 1
+    # The supervisor stops each version with SIGTERM: leave through `finally`, closing the port.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    print(f"Serving on {socket_path}", flush=True)
+    print(f"Open Veyra at http://localhost:{web.port}", flush=True)
+    say_ready(ready)
     try:
         app.run()
     finally:

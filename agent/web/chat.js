@@ -22,7 +22,7 @@ let cursor = 0;
 let connected = false;
 let historyLoaded = false;  // Entries already there when the page opens never animate.
 let notice = "";
-// Signing in belongs to the supervisor's front door, not to this page's server.
+// Veyra's own sign-in; the supervisor's recovery page has its own, separate password.
 let access = {password_set: true, locked_until: null};
 let polling = Promise.resolve();
 let stopping = false;       // A Stop request is on its way.
@@ -355,6 +355,10 @@ function refresh() {
   $("#connection").classList.toggle("online", online);
   $("#model-status").textContent = $("#settings-status").textContent = serviceLine();
   $("#version").textContent = COMMIT.test(status.commit || "") ? "version " + status.commit.slice(0, 7) : "";
+  // Recovery is the supervisor's own page, on its own port of this same computer.
+  const recovery = $("#recovery-link");
+  recovery.hidden = !Number.isInteger(status.recovery_port);
+  if (!recovery.hidden) recovery.href = `${location.protocol}//${location.hostname}:${status.recovery_port}/`;
   $$("[data-provider]").forEach(button => {
     const active = button.dataset.provider === service.provider;
     button.classList.toggle("active", active);
@@ -676,13 +680,13 @@ $("#api-form").addEventListener("submit", async event => {
 });
 
 // Signing in --------------------------------------------------------------------------------
-// The supervisor keeps the password, the sessions and the soft lock; this page only asks it.
+// Veyra keeps the password, the sessions and the soft lock (agent/access.py).
 
-async function supervisor(path, payload) {
-  const response = await fetch("/supervisor/api/" + path, payload === undefined ? {cache: "no-store"} :
+async function account(path, payload) {
+  const response = await fetch("/api/" + path, payload === undefined ? {cache: "no-store"} :
     {method: "POST", cache: "no-store", headers: headers(true), body: JSON.stringify(payload)});
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || "Veyra’s front door couldn’t do that. Try again.");
+  if (!response.ok) throw new Error(result.error || "Veyra couldn’t do that. Try again.");
   return result;
 }
 
@@ -700,7 +704,7 @@ function showAccess() {
 
 async function loadAccess() {
   try {
-    access = await supervisor("access");
+    access = await account("access");
     $("#access-problem").hidden = true;
   } catch (error) {
     $("#access-problem").textContent = error.message;
@@ -731,7 +735,7 @@ $("#password-form").addEventListener("submit", async event => {
   refresh();
   try {
     await polling;  // The old session ends with the change; don't let a poll land in between.
-    await supervisor("password", {current_password: $("#current-password").value, new_password: password});
+    await account("password", {current_password: $("#current-password").value, new_password: password});
     notice = "Password changed. Every other browser was signed out.";
     passwordDialog.close();
   } catch (error) {
@@ -746,7 +750,7 @@ $("#password-form").addEventListener("submit", async event => {
 
 $("#sign-out").addEventListener("click", async () => {
   try {
-    await supervisor("sign-out", {});
+    await account("sign-out", {});
     window.location.assign("/sign-in");
   } catch (error) {
     notice = error.message;

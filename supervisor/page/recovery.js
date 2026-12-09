@@ -1,8 +1,7 @@
 "use strict";
 // Polls the supervisor once a second and offers the three ways back:
 // retry startup, discard uncommitted agent changes, restore the last working version.
-// The front door also shows this page in place of the chat while the agent doesn't answer;
-// there it reloads into the chat as soon as the agent answers again.
+// The agent serves Veyra itself on its own port; this page only links there.
 
 const $ = id => document.getElementById(id);
 const dialog = $("confirmation");
@@ -15,7 +14,6 @@ const DONE = {
 let preview = null;
 let submitting = false;
 let requested = null;  // {action, at}: an accepted action whose outcome is not shown yet
-const standIn = window.location.pathname !== "/recovery";
 
 const short = revision => revision ? revision.slice(0, 12) : "";
 
@@ -49,8 +47,8 @@ async function call(path, payload) {
   }
   const result = await response.json().catch(() => ({}));
   if (response.status === 401) {
-    window.location.assign("/sign-in?next=/recovery");
-    throw new Error("Sign in to keep using Veyra.");
+    window.location.assign("/sign-in");
+    throw new Error("Sign in to keep using recovery.");
   }
   if (!response.ok) {
     const error = new Error(result.error || "The supervisor couldn’t complete this request.");
@@ -65,12 +63,12 @@ function describe(state) {
   if (state.busy) {
     return ["Veyra is restarting", "This page updates on its own while the agent stops and starts again."];
   }
-  if (state.ready && state.active_revision !== state.revision) {
+  if (state.running && state.active_revision !== state.revision) {
     return ["Veyra is running an earlier version",
       "The checked-out version couldn’t start, so the version before it keeps running."];
   }
-  if (state.ready && !state.answering) {
-    return ["Veyra is starting", "The agent is running but doesn’t answer yet. If this lasts, retry startup."];
+  if (state.running && !state.ready) {
+    return ["Veyra is starting", "The agent is running but hasn’t said it is ready yet. If this lasts, retry startup."];
   }
   if (state.ready && changed) {
     return ["Veyra is running", "Agent code has uncommitted changes. Veyra can’t restart until they are committed or discarded."];
@@ -78,7 +76,7 @@ function describe(state) {
   if (state.ready) {
     return ["Veyra is running", state.error ?
       "The agent restarted after a problem. The details are in the recent output below." :
-      "The agent is running and answering. Open the chat to keep working."];
+      "The agent is running and says it is ready. Open Veyra to keep working."];
   }
   if (changed) {
     return ["Veyra couldn’t start", "Agent code has uncommitted changes. Commit them, or discard them here, so Veyra can start."];
@@ -91,8 +89,8 @@ function describe(state) {
 
 function agentState(state) {
   if (state.busy) return ["waiting", "Restarting"];
-  if (state.ready && state.answering) return ["running", "Agent running"];
-  if (state.ready) return ["waiting", "Agent starting"];
+  if (state.ready) return ["running", "Agent running"];
+  if (state.running) return ["waiting", "Agent starting"];
   if (state.error) return ["failed", "Agent stopped"];
   return ["waiting", "Agent starting"];
 }
@@ -121,7 +119,7 @@ function render(state) {
 
   setVersion("last-working", state.last_working, "Not recorded yet");
   setVersion("revision", state.revision, "Unavailable");
-  $("current").dataset.state = state.ready && state.answering && state.active_revision === state.revision ? "running" :
+  $("current").dataset.state = state.ready && state.active_revision === state.revision ? "running" :
     state.error ? "failed" : "waiting";
   $("pending").hidden = count === 0;
   setText("change-summary", count === 1 ? "1 uncommitted agent file" : `${count} uncommitted agent files`);
@@ -131,6 +129,7 @@ function render(state) {
   $("discard").disabled = locked;
   $("restore").disabled = locked || count > 0 || !state.last_working || state.last_working === state.revision;
   showDiagnostics(state.diagnostics);
+  $("open-veyra").href = `${window.location.protocol}//${window.location.hostname}:${state.agent_port}/`;
 }
 
 function remember(action) {
@@ -140,11 +139,7 @@ function remember(action) {
 async function poll() {
   const askedAt = Date.now();
   try {
-    const state = await call("/supervisor/api/recovery");
-    if (standIn && state.answering) {
-      window.location.reload();  // The chat is back at this address.
-      return;
-    }
+    const state = await call("/api/recovery");
     render(state);
     if ($("feedback").textContent === OFFLINE) setFeedback("");
     // Actions stay busy until handled, so the first idle answer asked for later is the outcome.
@@ -183,7 +178,7 @@ function listChanges(changes) {
 async function openPreview(action) {
   setFeedback("");
   try {
-    preview = await call("/supervisor/api/recovery/preview", {action});
+    preview = await call("/api/recovery/preview", {action});
   } catch (error) {
     setFeedback(error.message, true);
     return;
@@ -227,7 +222,7 @@ $("confirmation-form").addEventListener("submit", async event => {
   $("confirm").disabled = true;
   $("cancel").disabled = true;
   try {
-    await call("/supervisor/api/recovery/action", {action: preview.action, token: preview.token, confirmed: true});
+    await call("/api/recovery/action", {action: preview.action, token: preview.token, confirmed: true});
     remember(preview.action);
     dialog.close();
     setFeedback("Recovery requested. Waiting for the agent to restart.");
@@ -244,7 +239,7 @@ $("confirmation-form").addEventListener("submit", async event => {
 $("retry").addEventListener("click", async () => {
   $("retry").disabled = true;
   try {
-    await call("/supervisor/api/recovery/action", {action: "retry"});
+    await call("/api/recovery/action", {action: "retry"});
     remember("retry");
     setFeedback("Retry requested. Waiting for the agent to restart.");
   } catch (error) {

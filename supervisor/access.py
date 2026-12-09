@@ -1,14 +1,15 @@
-"""Who may use Veyra: one password, a signed cookie, and a soft lock.
+"""Who may use recovery: one password, a signed cookie, and a soft lock.
 
-Every browser signs in the same way, the computer running Veyra included, and then carries a signed
-session cookie for 30 days. There is no default password: the first person to open Veyra sets it and
-is signed in. That is the owner's job right after starting Veyra, because until then anyone who can
+The recovery password is the supervisor's own, separate from any password the agent has. Every
+browser signs in the same way, the computer running Veyra included, and then carries a signed session
+cookie for 30 days. There is no default password: the first person to open recovery sets it and is
+signed in. That is the owner's job right after starting Veyra, because until then anyone who can
 reach the address could claim it.
 
 Five wrong passwords in a row lock sign-in for five minutes; each later lock doubles, up to an hour.
-The right password unlocks it early. Changing the password needs the current one and signs out every
-other device. Everything lives in ``state/supervisor/access.json``, private to the owner (0600):
-deleting it forgets the password, so the next visitor sets a new one.
+Changing the password needs the current one and signs out every other browser. Everything lives in
+``state/supervisor/access.json``, private to the owner (0600): deleting it forgets the password, so
+the next visitor sets a new one.
 """
 
 import hashlib
@@ -21,14 +22,14 @@ import secrets
 import threading
 import time
 
-COOKIE = "veyra_session"
+COOKIE = "veyra_recovery"  # Browsers send cookies to every port of a host: the agent's must differ.
 SESSION_SECONDS = 30 * 24 * 3600
 ITERATIONS = 600_000
 SHORTEST, LONGEST = 8, 256
 TRIES_BEFORE_LOCK = 5
 FIRST_LOCK_SECONDS = 5 * 60
 LONGEST_LOCK_SECONDS = 60 * 60
-NO_PASSWORD = "Veyra has no password yet. Set one to start using it."
+NO_PASSWORD = "Recovery has no password yet. Set one to start using it."
 
 
 class AccessError(Exception):
@@ -81,7 +82,7 @@ class Access:
     def set_password(self, new, current=None) -> str:
         """Set the first password, or change it with the current one. Returns a session for the caller.
 
-        Changing it signs out every other device.
+        Changing it signs out every other browser.
         """
         if not isinstance(new, str) or not SHORTEST <= len(new) <= LONGEST:
             raise AccessError(400, f"Choose a password of {SHORTEST}–{LONGEST} characters.")
@@ -96,8 +97,8 @@ class Access:
                                        "hash": _hash(new, salt, self.iterations)},
                              key=secrets.token_hex(32), failures=0, locks=0, locked_until=0)
             self._save()
-            self._note("Veyra's password was set; whoever set it is signed in." if first else
-                       "Veyra's password was changed; every other device was signed out.")
+            self._note("The recovery password was set; whoever set it is signed in." if first else
+                       "The recovery password was changed; every other browser was signed out.")
             return self._session()
 
     # Inside -------------------------------------------------------------------------------
@@ -149,9 +150,9 @@ class Access:
         except FileNotFoundError:
             return {}
         except (OSError, ValueError, UnicodeDecodeError):
-            # Damaged: Veyra has no password until the next visitor sets one.
-            self._note(f"{self.path.name} couldn't be read; Veyra has no password until someone sets one. "
-                       "Open Veyra and set it now.")
+            # Damaged: recovery has no password until the next visitor sets one.
+            self._note(f"{self.path.name} couldn't be read; recovery has no password until someone sets one. "
+                       "Open recovery and set it now.")
             return {}
         return data if isinstance(data, dict) else {}
 

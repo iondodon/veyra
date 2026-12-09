@@ -1,12 +1,19 @@
-"""Veyra's web server: the chat page and its JSON API, on a Unix socket.
+"""Veyra's web server: the chat page, its JSON API and sign-in, on Veyra's own port.
 
-The agent never listens on the network. The supervisor's front door is Veyra's address: it signs
-every browser in, checks hosts and origins, and passes each signed-in request here over the socket
-named by ``VEYRA_SOCKET``, which only the owner's programs can open. Every request is treated the
-same: the front door makes no difference between the computer running Veyra and any other device.
+The agent owns its address. It listens on every interface, on VEYRA_WEB_PORT (3000 unless set);
+the supervisor only starts and stops the agent and never touches this traffic.
+
+Every browser signs in with Veyra's password (``access.py``), the computer running Veyra included,
+and then carries a session cookie. Without one, pages redirect to ``/sign-in`` and API calls get
+401. Until a password exists, ``/sign-in`` asks the first visitor to set it. The sign-in page, the
+files it needs, ``/api/version`` and ``/_health`` (only whether Veyra is ready and busy) are open.
+
+Host names are refused, so a hostile website can't reach Veyra through DNS rebinding, and POSTs must
+come from the page's own origin.
 """
 
-from http.server import BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import ipaddress
 import json
 from pathlib import Path
 import re
@@ -14,12 +21,20 @@ import socketserver
 import threading
 from urllib.parse import parse_qs, urlsplit
 
+from access import COOKIE, SESSION_SECONDS, AccessError
+
 WEB = Path(__file__).resolve().parent / "web"
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
 CSP = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 MAX_BODY = 100000
 REFUSED = object()
+# What a browser may open before it signs in. Setting the password is open only while none exists.
+OPEN = {"/sign-in", "/sign-in.js", "/chat.css", "/updates.js", "/veyra-icon.svg",
+        "/api/version", "/api/access", "/api/sign-in", "/_health"}
+OPEN_PREFIXES = ("/fonts/",)
+PASSWORD = "/api/password"
+SAFE_NEXT = re.compile(r"/(?!/)[A-Za-z0-9/_.\-]*")
 
 
 def load_pages(directory=WEB):
@@ -39,31 +54,22 @@ def load_pages(directory=WEB):
 
 
 class WebServer:
-    def __init__(self, app, socket_path, pages=None):
+    """Serve ``app`` to browsers signed in through ``access``; ``port`` 0 picks a free one."""
+
+    def __init__(self, app, access, port, host="0.0.0.0", pages=None):
         self.app = app
+        self.access = access
         self.pages = load_pages() if pages is None else pages
-        self.path = Path(socket_path)
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        try:
-            self.path.unlink()  # Left behind by a version that didn't stop cleanly.
-        except FileNotFoundError:
-            pass
-        self.httpd = Server(str(self.path), handler(self))
-        self.path.chmod(0o600)
-        self.inode = self.path.stat().st_ino
+        self.httpd = Server((host, port), handler(self))
+        self.port = self.httpd.server_port
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
     def close(self):
         self.httpd.shutdown()
         self.httpd.server_close()
-        try:
-            if self.path.stat().st_ino == self.inode:
-                self.path.unlink()
-        except FileNotFoundError:
-            pass
 
 
-class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+class Server(socketserver.ThreadingMixIn, HTTPServer):
     daemon_threads = True
 
     def handle_error(self, request, client_address):
@@ -72,8 +78,12 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 def handler(web):
     app = web.app
+    access = web.access
 
     class Handler(BaseHTTPRequestHandler):
+        server_version = "Veyra"
+        sys_version = ""
+
         def log_message(self, *_args):
             pass
 
@@ -83,9 +93,48 @@ def handler(web):
 
         # Who is asking -------------------------------------------------------------------
 
+        def allowed_host(self):
+            """Only IP addresses and localhost, never DNS names that could be rebound."""
+            hosts = self.headers.get_all("Host", [])
+            if len(hosts) != 1:
+                return False
+            host, port = hosts[0], self.server.server_port
+            if host in (f"localhost:{port}", f"127.0.0.1:{port}", f"{self.connection.getsockname()[0]}:{port}"):
+                return True
+            address, separator, public_port = host.partition(":")
+            if separator and not (public_port.isascii() and public_port.isdigit()
+                                  and 0 < int(public_port) <= 65535):
+                return False
+            try:
+                address = ipaddress.IPv4Address(address)
+            except ValueError:
+                return False
+            return address.is_global and not address.is_multicast
+
+        def signed_in(self):
+            return access.signed_in(self.headers.get("Cookie"))
+
+        def may_enter(self, path):
+            if path in OPEN or path.startswith(OPEN_PREFIXES) or self.signed_in():
+                return True
+            return path == PASSWORD and not access.state()["password_set"]
+
+        def refusal(self, method, path):
+            """Why this request may not go further, as (status, error, redirect), or None."""
+            if not self.allowed_host():
+                return 403, "Open Veyra using this computer's IP address or localhost.", None
+            if method == "POST" and self.headers.get_all("Origin", []) != [f"http://{self.headers['Host']}"]:
+                return 403, "Send requests from the Veyra page.", None
+            if self.may_enter(path):
+                return None
+            if method == "GET" and not path.startswith("/api/") and "text/html" in self.headers.get("Accept", ""):
+                return 303, None, "/sign-in" + (f"?next={path}" if path != "/" and SAFE_NEXT.fullmatch(path) else "")
+            return 401, "Sign in to keep using Veyra.", None
+
         # Answering -----------------------------------------------------------------------
 
-        def respond(self, status, body, content_type="application/json; charset=utf-8", cache="no-store"):
+        def respond(self, status, body, content_type="application/json; charset=utf-8", cache="no-store",
+                    session=None, location=None):
             if isinstance(body, dict):
                 body = json.dumps(body).encode()
             if content_type.startswith("text/html"):
@@ -97,15 +146,29 @@ def handler(web):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy", CSP)
+            if location:
+                self.send_header("Location", location)
+            if session is not None:
+                # An empty session signs this browser out.
+                age = SESSION_SECONDS if session else 0
+                self.send_header("Set-Cookie", f"{COOKIE}={session}; Max-Age={age}; Path=/; HttpOnly; SameSite=Strict")
             self.end_headers()
             self.wfile.write(body)
 
         def do_GET(self):
             url = urlsplit(self.path)
+            refused = self.refusal("GET", url.path)
+            if refused:
+                status, error, location = refused
+                if location:
+                    return self.respond(status, b"", "text/plain; charset=utf-8", location=location)
+                return self.respond(status, {"error": error})
             if url.path == "/_health":
                 return self.respond(200, {"ready": app.ready, "busy": app.busy})
             if url.path == "/api/version":
                 return self.respond(200, {"ready": app.ready, "ui_version": app.session_id})
+            if url.path == "/api/access":
+                return self.respond(200, {"signed_in": self.signed_in(), **access.state()})
             if url.path == "/api/events":
                 try:
                     after = int(parse_qs(url.query).get("after", ["0"])[0])
@@ -124,27 +187,62 @@ def handler(web):
             self.respond(200, body, content_type, cache)
 
         def do_POST(self):
-            # Read the whole body before answering: the front door may still be sending it, and an
-            # early answer would close the socket under it.
-            body = self.read_body()
+            path = urlsplit(self.path).path
+            refused = self.refusal("POST", path)
+            # Read the body before answering, so the browser hears the answer instead of a reset.
+            # A refused request's body is only read up to the size any request may have.
+            body = self.read_body(drain=refused is None)
+            if refused:
+                return self.respond(refused[0], {"error": refused[1]})
+            accounts = {"/api/sign-in": self.sign_in, "/api/sign-out": self.sign_out, PASSWORD: self.set_password}
             actions = {"/api/messages": app.submit, "/api/cancel": app.cancel, "/api/keys": app.save_key,
                        "/api/sign-in-code": app.sign_in_code, "/api/web-search": app.set_web_search}
-            if self.path not in actions:
+            if path not in accounts and path not in actions:
                 return self.respond(404, {"error": "Page not found."})
             payload = self.json_body(body)
-            if payload is not REFUSED:
-                self.respond(*actions[self.path](payload))
+            if payload is REFUSED:
+                return
+            if path in accounts:
+                if not isinstance(payload, dict):
+                    return self.refuse(400, "Send a JSON object.")
+                try:
+                    return accounts[path](payload)
+                except AccessError as error:
+                    return self.respond(error.status, {"error": str(error)})
+            self.respond(*actions[path](payload))
 
-        def read_body(self):
-            """Up to MAX_BODY + 1 bytes of the body, reading and dropping the rest; None without a length."""
+        # Signing in ----------------------------------------------------------------------
+
+        def sign_in(self, payload):
+            self.respond(200, {"ok": True}, session=access.sign_in(payload.get("password")))
+
+        def sign_out(self, _payload):
+            self.respond(200, {"ok": True}, session="")
+
+        def set_password(self, payload):
+            session = access.set_password(payload.get("new_password"), payload.get("current_password"))
+            self.respond(200, {"ok": True}, session=session)
+
+        # Request bodies ------------------------------------------------------------------
+
+        def read_body(self, drain=True):
+            """Up to MAX_BODY + 1 bytes of the body; None without a length.
+
+            With ``drain`` the rest is read and dropped; without it, a longer body closes the connection.
+            """
             if self.headers.get("Transfer-Encoding"):
+                self.close_connection = True
                 return None
             try:
                 remaining = int(self.headers.get("Content-Length", "0"))
             except ValueError:
+                self.close_connection = True
                 return None
             kept = b""
             while remaining > 0:
+                if not drain and len(kept) > MAX_BODY:
+                    self.close_connection = True
+                    break
                 chunk = self.rfile.read(min(remaining, 65536))
                 if not chunk:
                     break

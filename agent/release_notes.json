@@ -1,14 +1,10 @@
 {
-  "summary": "Every browser now signs in the same way, this computer included.",
-  "instructions": "Veyra no longer treats the computer it runs on differently. Every browser signs in with Veyra's password, including http://localhost:3000 on this computer. If no password exists yet, the sign-in page asks you to set one: do that right away, because until then anyone who can open Veyra's address could set it. After that, Settings shows Change password, which asks for the current password and signs out every other browser, and Sign out. API keys can be saved from any signed-in browser; from another device, use an encrypted connection such as Tailscale. Recovery no longer asks for the password again before discarding or restoring code. Five wrong passwords still lock sign-in for five minutes, and the lock now simply runs out. To forget a lost password, delete state/supervisor/access.json and set a new one.",
+  "summary": "Veyra and recovery now have separate addresses and separate passwords.",
+  "instructions": "Veyra is still at http://localhost:3000 and now runs its own sign-in there, with the password you just set. Recovery moved to its own address, http://localhost:3001, and keeps the password you had before; Settings links to it. If recovery has no password yet, open it and set one now: until then, anyone who can open that address could set it. Veyra's password lives in state/secrets/sign-in.json and recovery's in state/supervisor/access.json; delete either file to forget that password. The supervisor now only starts, stops and restores versions, so whatever Veyra grows into needs nothing from it. From another device, open port 3000 for Veyra and port 3001 for recovery; a firewall must let both through.",
   "links": [
     {
       "label": "Chat",
       "path": "/"
-    },
-    {
-      "label": "Recovery",
-      "path": "/recovery"
     }
   ]
 }

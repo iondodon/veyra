@@ -1,7 +1,6 @@
 "use strict";
-// Signs a browser in with Veyra's password, or sets the first password when there is none. The
-// front door answers with an HttpOnly session cookie, and the page moves on to where the person
-// was going.
+// Signs a browser in with the recovery password, or sets the first one when there is none. The
+// supervisor answers with an HttpOnly session cookie, and the page moves on to recovery.
 
 const $ = id => document.getElementById(id);
 const asked = new URLSearchParams(window.location.search).get("next") || "";
@@ -10,8 +9,8 @@ let unlockTimer = null;
 let sending = false;
 
 async function access() {
-  const response = await fetch("/supervisor/api/access", {cache: "no-store"});
-  if (!response.ok) throw new Error("Veyra’s front door didn’t answer. Reload the page to try again.");
+  const response = await fetch("/api/access", {cache: "no-store"});
+  if (!response.ok) throw new Error("Recovery didn’t answer. Reload the page to try again.");
   return response.json();
 }
 
@@ -40,12 +39,12 @@ function show(state) {
     return;
   }
   const first = !state.password_set;
-  document.title = first ? "Set Veyra’s password" : "Sign in to Veyra";
-  $("title").textContent = first ? "Set Veyra’s password" : "Sign in to Veyra";
+  document.title = first ? "Set the recovery password" : "Sign in to Veyra recovery";
+  $("title").textContent = first ? "Set the recovery password" : "Sign in to recovery";
   $("description").textContent = first ?
-    "Veyra has no password yet. Every browser, this one included, will sign in with the password you set here. " +
-    "Set it now: until then, anyone who can open this address could set it instead." :
-    "Enter Veyra’s password to use it in this browser.";
+    "Recovery restarts Veyra or takes it back to a working version, even when Veyra can’t start. Its password " +
+    "is separate from Veyra’s own. Set it now: until then, anyone who can open this address could set it instead." :
+    "Enter the recovery password to use this page in this browser.";
   $("setup").hidden = !first;
   $("sign-in").hidden = first;
   $("footnote").hidden = false;
@@ -88,7 +87,7 @@ $("setup").addEventListener("submit", async event => {
   $("set-password").disabled = true;
   $("setup-problem").textContent = "";
   try {
-    const {response, result} = await post("/supervisor/api/password", {new_password: password});
+    const {response, result} = await post("/api/password", {new_password: password});
     if (response.ok) {
       window.location.replace(next);
       return;
@@ -96,12 +95,12 @@ $("setup").addEventListener("submit", async event => {
     if (response.status === 401) {
       // Someone else set it first: this browser signs in like any other.
       await refresh();
-      setProblem("Veyra’s password was just set in another browser. Sign in with it.");
+      setProblem("The recovery password was just set in another browser. Sign in with it.");
       return;
     }
-    $("setup-problem").textContent = result.error || "Veyra couldn’t save the password. Try again.";
+    $("setup-problem").textContent = result.error || "Recovery couldn’t save the password. Try again.";
   } catch {
-    $("setup-problem").textContent = "Veyra’s front door didn’t answer. Check the connection and try again.";
+    $("setup-problem").textContent = "Recovery didn’t answer. Check the connection and try again.";
   } finally {
     sending = false;
     $("set-password").disabled = false;
@@ -115,16 +114,16 @@ $("sign-in").addEventListener("submit", async event => {
   $("submit").disabled = true;
   setProblem("");
   try {
-    const {response, result} = await post("/supervisor/api/sign-in", {password: $("password").value});
+    const {response, result} = await post("/api/sign-in", {password: $("password").value});
     if (response.ok) {
       window.location.replace(next);
       return;
     }
     $("password").value = "";
-    setProblem(result.error || "Veyra couldn’t sign you in. Try again.");
+    setProblem(result.error || "Recovery couldn’t sign you in. Try again.");
     if (response.status === 429 || response.status === 409) await refresh();
   } catch {
-    setProblem("Veyra’s front door didn’t answer. Check the connection and try again.");
+    setProblem("Recovery didn’t answer. Check the connection and try again.");
   } finally {
     sending = false;
     $("submit").disabled = $("password").disabled;
