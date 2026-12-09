@@ -6,7 +6,7 @@ import threading
 import time
 import unittest
 
-from test_provider_support import context, temp_dir, temp_vault
+from test_provider_support import context, gone, temp_dir, temp_vault
 
 from cancellation import Cancellation, Cancelled, scope
 
@@ -91,14 +91,6 @@ def searched(query, state="DONE"):
 
 def ran(command, stdout=""):
     return CommandResult(command=command, stdout=stdout, stderr="", exit_code=0, timed_out_after=None)
-
-
-def gone(pid):
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except (FileNotFoundError, ProcessLookupError, IndexError):  # It may exit while being read.
-        return True
-    return state in ("Z", "X")
 
 
 class AntigravityTests(unittest.TestCase):

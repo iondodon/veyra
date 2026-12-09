@@ -5,7 +5,19 @@ and ask it to build and test improvements to itself. Each version is a Git commi
 
 ## Start
 
-Requires Python 3 with `venv`.
+Veyra runs on Linux and macOS. It needs Git and Python 3.10 or newer with `venv`.
+
+- **macOS:** the `python3` that comes with macOS is too old. Install a newer one from
+  [python.org](https://www.python.org/downloads/macos/) or with Homebrew (`brew install python`); Git
+  comes with Apple's command line tools (`xcode-select --install`). When macOS asks whether Python may
+  accept incoming connections, allow it, or other devices can't reach Veyra.
+- **Windows:** run Veyra inside WSL, the Windows Subsystem for Linux. Install it from PowerShell with
+  `wsl --install`, open Ubuntu, install Git and Python there (`sudo apt install git python3-venv`),
+  and clone Veyra into your Linux home folder, not under `/mnt/c`: Veyra protects its passwords and
+  keys with Linux file permissions, which Windows drives don't keep. Browsers on the same PC open
+  Veyra at the usual addresses. For other devices, turn on WSL's
+  [mirrored networking](https://learn.microsoft.com/windows/wsl/networking#mirrored-mode-networking)
+  and allow ports 8397 and 8398 through the firewall.
 
 ```bash
 ./supervisor/supervisor

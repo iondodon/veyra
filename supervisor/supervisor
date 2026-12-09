@@ -14,6 +14,9 @@ import signal
 import sys
 import traceback
 
+if sys.version_info < (3, 10):
+    sys.exit(f"Veyra needs Python 3.10 or newer, and this is Python {sys.version.split()[0]}.")
+
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))

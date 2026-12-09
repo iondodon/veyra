@@ -4,6 +4,7 @@
 !/README.md
 !/ARCHITECTURE.md
 !/LICENSE
+!/.github/
 !/agent/
 !/supervisor/
 !/state/

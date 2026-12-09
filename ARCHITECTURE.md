@@ -14,6 +14,11 @@ ChatGPT sign-in tokens. `agent/START` keeps a virtual environment in `.venv/` fo
 first (from Python's `ensurepip`, else from `bootstrap.pypa.io`) when the system's Python has none.
 The Claude and Gemini subscriptions run official clients that Veyra downloads itself (below).
 
+Veyra runs on Linux and macOS with Python 3.10 or newer; `agent/START` and the supervisor refuse an
+older one. On Windows it runs inside WSL, where it is on Linux. A GitHub workflow
+(`.github/workflows/tests.yml`) runs every test on Linux and macOS with Python 3.10 for each push to
+`main`, and on macOS with the newest Python too.
+
 ## The contract between them
 
 The supervisor knows only this much about the agent, and the agent nothing about the supervisor:
@@ -108,6 +113,11 @@ provider.forget()                           # drop the conversation's context
   name that agent in review mode, or whose model starts any other tool (`init.tools` lists every tool
   the CLI has, so it isn't checked). The CLI keeps its Google sign-in in its own home under
   `state/secrets/gemini`; Veyra never reads or reuses those tokens.
+- `desktop.py`: keeps both clients off this computer's desktop. BROWSER runs nothing, so a sign-in
+  link never opens here. On macOS each client runs under `sandbox-exec` with a profile that refuses
+  `/usr/bin/open`, and for `agy` `/usr/bin/security` too: its keyring library reaches the Keychain only
+  through that tool, so its login stays in its home folder, as on Linux, where an unreachable session
+  bus does the same. Claude Code keys its own Keychain entry to its config folder.
 - `code_sign_in.py`: `CodeSignIn`, shared by both clients' sign-in: runs the client's login, shows only
   a link it has validated, and writes the code the owner pasted back to the client, which finishes the
   sign-in itself (PKCE).

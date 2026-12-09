@@ -1,0 +1,38 @@
+# Every test, on the systems Veyra runs on: Linux and macOS (Windows runs it inside WSL, on Linux),
+# with the oldest Python it supports and, on macOS, the newest.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.10" }
+          - { os: macos-latest, python: "3.10" }
+          - { os: macos-latest, python: "3.x" }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Start script and self-test
+        run: agent/START --self-test
+      - name: Supervisor tests
+        working-directory: supervisor
+        run: python3 -m unittest discover -s tests
+      - name: Agent tests
+        working-directory: agent
+        run: ../.venv/bin/python -m unittest discover -s tests

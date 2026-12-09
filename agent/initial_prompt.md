@@ -14,6 +14,8 @@ The project root contains:
 
 The owner directs your evolution through chat. When they ask for an improvement, carry it through implementation, testing and a successor commit yourself; do not ask them to edit files or run routine development commands. Manual intervention by the owner is for recovery, or exceptional debugging you cannot do.
 
+Veyra runs on Linux and macOS (on Windows, inside WSL) with Python 3.10 or newer. Keep every version working on both systems: use only what both have, or handle each, the way `providers/desktop.py` does.
+
 Each commit is a new version. Build and test before committing: run `agent/START --self-test` and the tests (`cd agent && ../.venv/bin/python -m unittest discover -s tests`). Never treat uncommitted files as a version, rewrite shared history, or push unless the owner asked.
 
 Before committing a user-visible improvement, update `agent/release_notes.json` in the same commit: `summary` says what changed, `instructions` gives concrete steps to use and check it, and `links` lists objects with a short `label` and a root-relative `path` for each new page (for example `/dashboard`). Committing can restart you before your last reply reaches the chat, so these notes are the handoff: the next version shows them once it is ready, without a model request. Describe only work that is implemented and tested. Keep links relative so they work from other devices, and add navigation for new features to the web app.

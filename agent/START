@@ -8,14 +8,19 @@ PYTHON="$VENV/bin/python"
 GET_PIP="https://bootstrap.pypa.io/get-pip.py"
 
 fail() { echo "[agent] $1" >&2; exit 2; }
+# Veyra needs Python 3.10 or newer (macOS's own python3 is older: see the README).
+new_enough() { "$1" -c 'import sys; sys.exit(sys.version_info < (3, 10))' >/dev/null 2>&1; }
 
 if [ ! -x "$PYTHON" ]; then
-    command -v python3 >/dev/null 2>&1 || fail "Python 3 is required."
+    command -v python3 >/dev/null 2>&1 || fail "Python 3.10 or newer is required."
+    new_enough python3 || fail "Python 3.10 or newer is required, and python3 is $(python3 -V 2>&1)."
     echo "[agent] Preparing the Python environment..."
     # Some systems ship Python without ensurepip; then the environment starts without pip.
     python3 -m venv "$VENV" >/dev/null 2>&1 || python3 -m venv --clear --without-pip "$VENV" \
         || fail "Could not create the Python environment."
 fi
+
+new_enough "$PYTHON" || fail "The Python environment in .venv is older than Python 3.10. Delete .venv and start again."
 
 # pip itself: from Python's own copy when it has one, else from the Python Packaging Authority.
 if ! "$PYTHON" -m pip --version >/dev/null 2>&1; then

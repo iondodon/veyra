@@ -2,8 +2,9 @@
 
 Google's terms allow its Gemini sign-in only in Google's own clients, so Veyra never touches the
 tokens: it runs the official CLI, which signs in, refreshes and stores its login itself. Veyra
-gives it a private home folder (``state/secrets/gemini/home``) with the system keyring turned
-off, so that login, and everything else the CLI saves, stays apart from the owner's own `agy`.
+gives it a private home folder (``state/secrets/gemini/home``) with the system keyring out of reach
+(on macOS, the Keychain: see desktop.py), so that login, and everything else the CLI saves, stays
+apart from the owner's own `agy`.
 
 Sign-in works from any device: Veyra shows Google's sign-in link, and the page it ends on shows a
 code that the owner pastes back into Veyra.
@@ -25,7 +26,7 @@ import uuid
 
 from cancellation import current, kill_group
 
-from . import Call, Conversation, ProviderError, Turn, installs, web_search
+from . import Call, Conversation, ProviderError, Turn, desktop, installs, web_search
 from .code_sign_in import CodeSignIn, stop
 
 DEFAULT_MODEL = "gemini-4-hydrogen-high"
@@ -44,7 +45,7 @@ MAX_COMMAND_LENGTH = 20000
 AGENT = "veyra"
 REPLY_TOOL = "finish"         # how the CLI returns structured output
 SEARCH_TOOL = "search_web"
-NO_KEYRING = "unix:path=/dev/null/veyra-no-keyring"  # no session bus, so the CLI stores its login in a file
+NO_KEYRING = "unix:path=/dev/null/veyra-no-keyring"  # Linux: no session bus, so agy keeps its login in a file
 
 # Never pass API keys, custom endpoints or the owner's own config folders to the CLI.
 PASSED_ENVIRONMENT = (
@@ -146,7 +147,7 @@ class Antigravity:
         self.work = self.directory / "work"
         self.env = {name: env[name] for name in PASSED_ENVIRONMENT if name in env}
         self.env.update(HOME=str(self.home), DBUS_SESSION_BUS_ADDRESS=NO_KEYRING, NO_COLOR="1", TERM="dumb",
-                        AGY_CLI_DISABLE_AUTO_UPDATE="true", BROWSER="/bin/true")
+                        AGY_CLI_DISABLE_AUTO_UPDATE="true", BROWSER=desktop.NO_BROWSER)
         self._sign_in = CodeSignIn("Gemini", LOGIN_HELP, read_code, NOT_A_CODE)
 
     def prepare(self):
@@ -169,10 +170,13 @@ class Antigravity:
             return None
         return installs.ANTIGRAVITY.label
 
+    def command(self, *args):
+        return desktop.confined([self.binary, *args], keychain=False)
+
     def run(self, args, *, timeout=30):
         """Run the CLI to the end with no input; a timeout raises ``subprocess.TimeoutExpired``."""
         self.prepare()
-        process = subprocess.Popen([self.binary, *args], env=self.env, cwd=self.work, stdin=subprocess.DEVNULL,
+        process = subprocess.Popen(self.command(*args), env=self.env, cwd=self.work, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, umask=0o077,
                                    start_new_session=True)
         try:
@@ -227,7 +231,7 @@ class Antigravity:
         if self.signed_in():
             return
         # After the code, `acp` would go on to serve its protocol on stdin: the input ends there.
-        status = self._sign_in.run([self.binary, "acp", "--login"], env=self.env, cwd=self.work, on_url=on_url,
+        status = self._sign_in.run(self.command("acp", "--login"), env=self.env, cwd=self.work, on_url=on_url,
                                    cancelled=cancelled, timeout=timeout, link_state=google_link, close_input=True)
         if status is None:
             raise ProviderError(NO_LINK + LOGIN_HELP)
@@ -245,9 +249,9 @@ class Antigravity:
         agent.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         agent.write_text(agent_file(sorted(allowed), instructions + INSTRUCTIONS_SUFFIX.format(tools=TOOLS_NOTE[search])),
                          encoding="utf-8")
-        args = [self.binary, "-p=", "--agent", AGENT, "--model", model, "--disable-slash-commands",
-                "--input-format", "stream-json", "--output-format", "stream-json",
-                "--json-schema", json.dumps(REPLY_SCHEMA), "--settings", json.dumps(SETTINGS)]
+        args = self.command("-p=", "--agent", AGENT, "--model", model, "--disable-slash-commands",
+                            "--input-format", "stream-json", "--output-format", "stream-json",
+                            "--json-schema", json.dumps(REPLY_SCHEMA), "--settings", json.dumps(SETTINGS))
         message = json.dumps({"event": "user", "message": {"content": prompt}}, ensure_ascii=False) + "\n"
         process = subprocess.Popen(args, env=self.env, cwd=self.work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, umask=0o077, start_new_session=True)

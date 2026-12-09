@@ -20,7 +20,7 @@ import uuid
 
 from cancellation import current, kill_group
 
-from . import Call, Conversation, ProviderError, Turn, installs, web_search
+from . import Call, Conversation, ProviderError, Turn, desktop, installs, web_search
 from .code_sign_in import CodeSignIn, stop
 
 DEFAULT_MODEL = "sonnet"
@@ -147,9 +147,9 @@ class ClaudeCode:
         self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.directory.chmod(0o700)
         self.env = {name: env[name] for name in PASSED_ENVIRONMENT if name in env}
-        # BROWSER: the link that only finishes on this computer opens nowhere.
+        # BROWSER: the link that only finishes on this computer opens nowhere (see desktop.py).
         self.env.update(CLAUDE_CONFIG_DIR=str(self.directory), CLAUDE_CODE_SAFE_MODE="1",
-                        BROWSER="/bin/true", NO_COLOR="1", TERM="dumb", DISABLE_AUTOUPDATER="1",
+                        BROWSER=desktop.NO_BROWSER, NO_COLOR="1", TERM="dumb", DISABLE_AUTOUPDATER="1",
                         DISABLE_UPDATES="1", CLAUDE_CODE_FULL_SIGN_IN_LINK="1")
         self._sign_in = CodeSignIn("Claude", LOGIN_HELP, read_code, NOT_A_CODE)
 
@@ -169,7 +169,7 @@ class ClaudeCode:
         return installs.CLAUDE_CODE.label
 
     def command(self, *args):
-        return [self.binary, "--safe-mode", "--setting-sources", "", *args]
+        return desktop.confined([self.binary, "--safe-mode", "--setting-sources", "", *args], keychain=True)
 
     def run(self, args, *, timeout=15, stdin_text=None):
         """Run Claude Code to the end. ``timeout=None`` waits until it finishes or the owner stops

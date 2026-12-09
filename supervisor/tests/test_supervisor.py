@@ -4,11 +4,13 @@ import http.client
 import json
 import os
 from pathlib import Path
+import runpy
 import signal
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from support import SAY_READY, commit_all, free_port, git, make_repository, process_exists, wait_until, write
 
@@ -154,6 +156,15 @@ class SupervisorProcessTests(unittest.TestCase):
         self.assertEqual(err, b"")
         self.assertTrue(wait_until(lambda: not process_exists(agent)))
         os.close(acquire_lock(self.root / "state/supervisor"))
+
+
+
+class PythonVersionTests(unittest.TestCase):
+    def test_an_older_python_than_3_10_is_refused_before_anything_starts(self):
+        supervisor = Path(__file__).resolve().parents[1] / "supervisor"
+        with patch.object(sys, "version_info", (3, 9, 6, "final", 0)), self.assertRaises(SystemExit) as stopped:
+            runpy.run_path(str(supervisor))
+        self.assertIn("Veyra needs Python 3.10 or newer", str(stopped.exception.code))
 
 
 if __name__ == "__main__":

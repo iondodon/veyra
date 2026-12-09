@@ -1,6 +1,6 @@
 {
-  "summary": "Veyra moved to port 8397, and recovery to 8398.",
-  "instructions": "Ports 3000 and 3001 are used by many other programs, so Veyra now serves on 8397 and recovery on 8398. Open http://localhost:8397 on this computer, or http://COMPUTER_IP:8397 on other devices, and update your bookmarks and home-screen icons; recovery is the same address with 8398. If a firewall let 3000 and 3001 through, let 8397 and 8398 through instead. Your passwords haven't changed. VEYRA_WEB_PORT and VEYRA_RECOVERY_PORT still choose other ports.",
+  "summary": "Veyra now runs on macOS as well as Linux, and on Windows inside WSL. It needs Python 3.10 or newer.",
+  "instructions": "Nothing changes here unless this computer's python3 is older than 3.10. Then Veyra stops at startup and says which version it found: install 3.10 or newer and start the supervisor again. On a Mac, macOS's own python3 is too old: install Python from python.org or Homebrew, then start Veyra as usual. Claude and Gemini sign-ins stay apart from your own Claude Code and Antigravity there too, and no sign-in link opens in the Mac's browser. On Windows, install WSL with wsl --install and run Veyra inside Ubuntu. The README's Start section has the steps for both.",
   "links": [
     {
       "label": "Chat",

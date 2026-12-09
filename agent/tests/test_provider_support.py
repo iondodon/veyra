@@ -6,6 +6,7 @@ Nothing here reaches the network: ``Network`` replaces ``providers.http.send``.
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import threading
@@ -18,6 +19,13 @@ if str(AGENT) not in sys.path:
 
 from providers import Context, http  # noqa: E402
 from vault import Vault  # noqa: E402
+
+
+def gone(pid):
+    """The process has exited (a zombie waiting for its new parent counts). Asks ``ps``, which
+    Linux and macOS both have."""
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return not state or state.startswith(("Z", "X"))
 
 
 class FakeResponse(io.BytesIO):

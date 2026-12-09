@@ -7,12 +7,12 @@ import time
 import unittest
 from unittest.mock import patch
 
-from test_provider_support import context, temp_dir, temp_vault
+from test_provider_support import context, gone, temp_dir, temp_vault
 
 from cancellation import Cancellation, Cancelled, scope
 
 import providers
-from providers import CommandResult, ProviderError, claude_code
+from providers import CommandResult, ProviderError, claude_code, desktop
 from providers.claude_code import ClaudeCode, REQUEST_FAILED, code_link, pasted_code
 
 STATE = "state-fixture-1234"
@@ -91,15 +91,6 @@ def searched(call_id, query, pages=None, *, links_text=None, error=False):
 
 def ran(command, stdout=""):
     return CommandResult(command=command, stdout=stdout, stderr="", exit_code=0, timed_out_after=None)
-
-
-def gone(pid):
-    """The process has exited (a zombie waiting for its new parent counts)."""
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except (FileNotFoundError, ProcessLookupError, IndexError):  # It may exit while being read.
-        return True
-    return state in ("Z", "X")
 
 
 class ClaudeCodeTests(unittest.TestCase):
@@ -428,7 +419,7 @@ class ClaudeCodeTests(unittest.TestCase):
         self.assertEqual((self.fake / "pasted").read_text().strip(), GOOD_CODE)
         login = next(call for call in self.calls() if b"login" in call["args"])
         self.assertEqual(self.args(login)[3:], ["auth", "login", "--claudeai"])
-        self.assertEqual((login["env"]["CLAUDE_CODE_FULL_SIGN_IN_LINK"], login["env"]["BROWSER"]), ("1", "/bin/true"))
+        self.assertEqual((login["env"]["CLAUDE_CODE_FULL_SIGN_IN_LINK"], login["env"]["BROWSER"]), ("1", desktop.NO_BROWSER))
         with self.assertRaisesRegex(ProviderError, "No Claude sign-in is waiting"):
             client.enter_code(GOOD_CODE)
 
