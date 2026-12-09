@@ -1,10 +1,9 @@
 """Veyra's web server: the chat page and its JSON API, on a Unix socket.
 
 The agent never listens on the network. The supervisor's front door is Veyra's address: it signs
-other devices in, checks hosts and origins, and passes each request here over the socket named by
-``VEYRA_SOCKET``, which only the owner's programs can open. It says who is asking in the
-``X-Veyra-Client`` header: ``local`` for the computer running Veyra, ``remote`` for a signed-in
-device. Browsers can't reach the socket, so they can't set that header themselves.
+every browser in, checks hosts and origins, and passes each signed-in request here over the socket
+named by ``VEYRA_SOCKET``, which only the owner's programs can open. Every request is treated the
+same: the front door makes no difference between the computer running Veyra and any other device.
 """
 
 from http.server import BaseHTTPRequestHandler
@@ -20,7 +19,6 @@ TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
 CSP = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 MAX_BODY = 100000
-CLIENT_HEADER = "X-Veyra-Client"
 REFUSED = object()
 
 
@@ -85,10 +83,6 @@ def handler(web):
 
         # Who is asking -------------------------------------------------------------------
 
-        def local(self):
-            """The computer running Veyra, as the front door says; anyone else signed in elsewhere."""
-            return self.headers.get(CLIENT_HEADER) == "local"
-
         # Answering -----------------------------------------------------------------------
 
         def respond(self, status, body, content_type="application/json; charset=utf-8", cache="no-store"):
@@ -119,9 +113,9 @@ def handler(web):
                         raise ValueError
                 except ValueError:
                     return self.respond(400, {"error": "Invalid message cursor."})
-                return self.respond(200, app.events(after, self.local()))
+                return self.respond(200, app.events(after))
             if url.path == "/api/keys":
-                return self.respond(200, app.key_settings(self.local()))
+                return self.respond(200, app.key_settings())
             if url.path not in web.pages:
                 return self.respond(404, {"error": "Page not found."})
             body, content_type = web.pages[url.path]
@@ -137,9 +131,6 @@ def handler(web):
                        "/api/sign-in-code": app.sign_in_code, "/api/web-search": app.set_web_search}
             if self.path not in actions:
                 return self.respond(404, {"error": "Page not found."})
-            if self.path == "/api/keys" and not self.local():
-                return self.respond(403, {"error": "Open http://localhost:3000 on the computer running Veyra "
-                                                   "to save API keys securely."})
             payload = self.json_body(body)
             if payload is not REFUSED:
                 self.respond(*actions[self.path](payload))

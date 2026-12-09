@@ -15,7 +15,6 @@ const DONE = {
 let preview = null;
 let submitting = false;
 let requested = null;  // {action, at}: an accepted action whose outcome is not shown yet
-let local = true;      // Opened on the computer running Veyra; other devices confirm with the password.
 const standIn = window.location.pathname !== "/recovery";
 
 const short = revision => revision ? revision.slice(0, 12) : "";
@@ -112,7 +111,6 @@ function render(state) {
   const [mood, label] = agentState(state);
   const count = state.changes.length;
   const locked = state.busy || submitting;
-  local = state.local !== false;
 
   setText("title", title);
   setText("description", description);
@@ -132,8 +130,6 @@ function render(state) {
   $("discard").hidden = count === 0;
   $("discard").disabled = locked;
   $("restore").disabled = locked || count > 0 || !state.last_working || state.last_working === state.revision;
-  setText("footnote", local ? "This page works even when Veyra itself can’t start." :
-    "Signed in from another device. Discarding or restoring code asks for your password.");
   showDiagnostics(state.diagnostics);
 }
 
@@ -205,8 +201,6 @@ async function openPreview(action) {
     "Branch history and changes outside agent/ are kept. The agent will restart.";
   $("consent-label").hidden = !discard;
   $("consent").checked = false;
-  $("password-field").hidden = local;
-  $("password").value = "";
   $("confirmation-error").textContent = "";
   $("confirm").textContent = discard ? "Discard changes and retry" : "Restore version and retry";
   $("confirm").className = discard ? "danger" : "primary";
@@ -216,41 +210,30 @@ async function openPreview(action) {
 
 function updateConfirm() {
   const action = dialog.dataset.action;
-  $("confirm").disabled = submitting || (action === "discard" && !$("consent").checked) ||
-    (!local && !$("password").value);
+  $("confirm").disabled = submitting || (action === "discard" && !$("consent").checked);
 }
 
 $("discard").addEventListener("click", () => openPreview("discard"));
 $("restore").addEventListener("click", () => openPreview("restore"));
 $("consent").addEventListener("change", updateConfirm);
-$("password").addEventListener("input", updateConfirm);
 $("cancel").addEventListener("click", () => dialog.close());
-dialog.addEventListener("close", () => { preview = null; $("consent").checked = false; $("password").value = ""; });
+dialog.addEventListener("close", () => { preview = null; $("consent").checked = false; });
 dialog.addEventListener("cancel", event => { if (submitting) event.preventDefault(); });
 
 $("confirmation-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (submitting || !preview || (preview.action === "discard" && !$("consent").checked)) return;
-  if (!local && !$("password").value) return;
   submitting = true;
   $("confirm").disabled = true;
   $("cancel").disabled = true;
   try {
-    const request = {action: preview.action, token: preview.token, confirmed: true};
-    if (!local) request.password = $("password").value;
-    await call("/supervisor/api/recovery/action", request);
+    await call("/supervisor/api/recovery/action", {action: preview.action, token: preview.token, confirmed: true});
     remember(preview.action);
     dialog.close();
     setFeedback("Recovery requested. Waiting for the agent to restart.");
   } catch (error) {
-    if (error.status === 403 || error.status === 429) {
-      // A wrong password keeps the preview: correct it and confirm again.
-      $("confirmation-error").textContent = error.message;
-      $("password").value = "";
-    } else {
-      $("confirmation-error").textContent = `${error.message} Close this dialog and open a fresh preview.`;
-      preview = null;
-    }
+    $("confirmation-error").textContent = `${error.message} Close this dialog and open a fresh preview.`;
+    preview = null;
   } finally {
     submitting = false;
     $("cancel").disabled = false;

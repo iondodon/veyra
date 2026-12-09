@@ -19,7 +19,20 @@
   <main>
     <section class="panel" aria-labelledby="title">
       <h1 id="title">Sign in to Veyra</h1>
-      <p id="description" class="voice">Veyra runs on its owner’s computer. Enter the password set there to use it from this device.</p>
+      <p id="description" class="voice">Enter Veyra’s password to use it in this browser.</p>
+
+      <form id="setup" class="sign-in setup" hidden>
+        <div class="field">
+          <label for="new-password">New password <span class="quiet">(at least 8 characters)</span></label>
+          <input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="256" required aria-describedby="setup-problem">
+        </div>
+        <div class="field">
+          <label for="confirm-password">Confirm password</label>
+          <input id="confirm-password" type="password" autocomplete="new-password" minlength="8" maxlength="256" required aria-describedby="setup-problem">
+        </div>
+        <p id="setup-problem" class="problem" role="alert"></p>
+        <p class="actions"><button id="set-password" class="primary" type="submit">Set password</button></p>
+      </form>
 
       <form id="sign-in" class="sign-in" hidden>
         <label for="password">Password</label>
@@ -30,7 +43,6 @@
         <p id="problem" class="problem" role="alert"></p>
       </form>
 
-      <p id="open-chat" class="actions" hidden><a class="button primary" href="/">Open Veyra</a></p>
     </section>
     <p id="footnote" class="footnote" hidden>This browser stays signed in for 30 days, or until the password changes.</p>
   </main>

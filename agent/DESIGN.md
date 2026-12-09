@@ -102,15 +102,16 @@ use the same tokens with system font stacks, because they must work when the age
 - **Sign-in** is one narrow paper panel on fog: the display title "Sign in to Veyra", one serif line
   saying where the password comes from, then a password field with an evergreen "Sign in" button beside
   it (stacked on phones). Problems appear under the row in rust and say what happens next ("After 2
-  more wrong tries, sign-in locks for 5 minutes"). When no password is set, the panel says where to set
-  one instead of showing a form. The note under the panel says how long the browser stays signed in.
+  more wrong tries, sign-in locks for 5 minutes"). When no password is set, the same panel becomes "Set
+  Veyra's password": a serif line saying every browser will sign in with it and that it should be set
+  now, two stacked password fields and an evergreen "Set password" button. The note under the panel
+  says how long the browser stays signed in.
 - **Recovery** has the top bar's text links, Chat and Recovery, with the current page underlined in
   evergreen. While the agent doesn't answer, the recovery page stands in for the chat at the same
-  address and reloads into it once the agent answers. On another device, discarding or restoring code
-  adds a password field to the confirmation, with a moss line saying why.
-- **Settings → Keys and access** lists Password for other devices (its moss line says whether it is
-  set or locked), Unlock sign-in only on this computer while locked, Sign out of this device only on
-  other devices, and Recovery as a link styled like the rows around it.
+  address and reloads into it once the agent answers.
+- **Settings → Keys and access** lists Change password (its moss line says every browser signs in with
+  it, or how long sign-in stays locked), Sign out, and Recovery as a link styled like the rows around
+  it. Every browser sees the same rows.
 
 Motion: the only unprompted animation is a new version band unfolding once when it arrives. Panels
 may animate when the owner opens them. Everything respects `prefers-reduced-motion`.

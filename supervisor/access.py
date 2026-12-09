@@ -1,12 +1,14 @@
-"""Who may use Veyra from other devices: one password, a signed cookie, and a soft lock.
+"""Who may use Veyra: one password, a signed cookie, and a soft lock.
 
-This computer never signs in. Other devices sign in with the owner's password and then carry a
-signed session cookie for 30 days. There is no default password: until the owner sets one on this
-computer, other devices can't sign in at all.
+Every browser signs in the same way, the computer running Veyra included, and then carries a signed
+session cookie for 30 days. There is no default password: the first person to open Veyra sets it and
+is signed in. That is the owner's job right after starting Veyra, because until then anyone who can
+reach the address could claim it.
 
 Five wrong passwords in a row lock sign-in for five minutes; each later lock doubles, up to an hour.
-The right password, or the owner on this computer, unlocks it. Changing the password signs out every
-device. Everything lives in ``state/supervisor/access.json``, private to the owner (0600).
+The right password unlocks it early. Changing the password needs the current one and signs out every
+other device. Everything lives in ``state/supervisor/access.json``, private to the owner (0600):
+deleting it forgets the password, so the next visitor sets a new one.
 """
 
 import hashlib
@@ -26,8 +28,7 @@ SHORTEST, LONGEST = 8, 256
 TRIES_BEFORE_LOCK = 5
 FIRST_LOCK_SECONDS = 5 * 60
 LONGEST_LOCK_SECONDS = 60 * 60
-NO_PASSWORD = ("No password is set yet. On the computer running Veyra, open Veyra's settings "
-               "and set a password for other devices.")
+NO_PASSWORD = "Veyra has no password yet. Set one to start using it."
 
 
 class AccessError(Exception):
@@ -77,40 +78,27 @@ class Access:
             self._verify(password, "sign in")
             return self._session()
 
-    def verify(self, password, purpose: str) -> None:
-        """Check the password again before something drastic, with the same lock rules."""
-        with self.lock:
-            if self._record() is None:
-                raise AccessError(409, NO_PASSWORD)
-            self._verify(password, purpose)
+    def set_password(self, new, current=None) -> str:
+        """Set the first password, or change it with the current one. Returns a session for the caller.
 
-    def set_password(self, new, current=None, *, local: bool) -> str:
-        """Set or change the password; every device is signed out. Returns a session for the caller.
-
-        On this computer no current password is needed, so a forgotten one can be replaced there.
+        Changing it signs out every other device.
         """
         if not isinstance(new, str) or not SHORTEST <= len(new) <= LONGEST:
             raise AccessError(400, f"Choose a password of {SHORTEST}–{LONGEST} characters.")
         with self.lock:
-            if not local:
-                if self._record() is None:
-                    raise AccessError(403, "Set the first password on the computer running Veyra.")
+            first = self._record() is None
+            if not first:
                 self._verify(current, "change the password")
-            if self._record() is not None and self._matches(new):
-                raise AccessError(400, "Choose a different password.")
+                if self._matches(new):
+                    raise AccessError(400, "Choose a different password.")
             salt = secrets.token_bytes(16)
             self.data.update(password={"salt": salt.hex(), "iterations": self.iterations,
                                        "hash": _hash(new, salt, self.iterations)},
                              key=secrets.token_hex(32), failures=0, locks=0, locked_until=0)
             self._save()
-            self._note("The password for other devices was changed; every device was signed out.")
+            self._note("Veyra's password was set; whoever set it is signed in." if first else
+                       "Veyra's password was changed; every other device was signed out.")
             return self._session()
-
-    def unlock(self) -> None:
-        """The owner, on this computer, lifts a lock early."""
-        with self.lock:
-            self.data.update(failures=0, locks=0, locked_until=0)
-            self._save()
 
     # Inside -------------------------------------------------------------------------------
 
@@ -161,9 +149,9 @@ class Access:
         except FileNotFoundError:
             return {}
         except (OSError, ValueError, UnicodeDecodeError):
-            # Damaged: nobody can sign in until the owner sets a password again on this computer.
-            self._note(f"{self.path.name} couldn't be read; other devices can't sign in until a new "
-                       "password is set on this computer.")
+            # Damaged: Veyra has no password until the next visitor sets one.
+            self._note(f"{self.path.name} couldn't be read; Veyra has no password until someone sets one. "
+                       "Open Veyra and set it now.")
             return {}
         return data if isinstance(data, dict) else {}
 

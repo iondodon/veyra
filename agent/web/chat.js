@@ -23,7 +23,7 @@ let connected = false;
 let historyLoaded = false;  // Entries already there when the page opens never animate.
 let notice = "";
 // Sign-in for other devices belongs to the supervisor's front door, not to this page's server.
-let access = {local: true, password_set: false, locked_until: null};
+let access = {password_set: true, locked_until: null};
 let polling = Promise.resolve();
 let stopping = false;       // A Stop request is on its way.
 const saving = {message: false, password: false, key: false, code: false, search: false};
@@ -362,7 +362,7 @@ function refresh() {
   });
   const waiting = service.provider in SUBSCRIPTIONS && !service.connected;
   const byCode = Boolean(waiting && service.code_shown_by);
-  const linkReady = Boolean(waiting && service.sign_in_url && (status.local_client || byCode));
+  const linkReady = Boolean(waiting && service.sign_in_url);
   $$("[data-signin-link]").forEach(link => {
     link.hidden = !linkReady;
     link.textContent = "Continue with " + (SUBSCRIPTIONS[service.provider] || "ChatGPT");
@@ -372,7 +372,7 @@ function refresh() {
     const name = SUBSCRIPTIONS[button.dataset.subscription];
     const pending = waiting && button.dataset.subscription === service.provider;
     button.hidden = pending && linkReady;
-    button.textContent = pending && !status.local_client && !byCode ? "Open " + name + " sign-in on Veyra’s computer" : "Continue with " + name;
+    button.textContent = "Continue with " + name;
     button.dataset.message = pending ? "Sign in with " + name + "." : "Use my " + name + " subscription.";
     button.disabled = !open;
   });
@@ -380,7 +380,7 @@ function refresh() {
     help.hidden = !waiting;
     help.textContent = byCode
       ? "Sign in in any browser, on any device. " + service.code_shown_by + " then shows a code to paste here."
-      : "Sign-in opens in a browser on the computer running Veyra. Finish signing in there.";
+      : "This sign-in finishes only in a browser on the computer running Veyra, where Veyra opened it.";
   });
   // Only the newest sign-in entry waits, like its code box below.
   const preparing = byCode && !linkReady;
@@ -633,8 +633,7 @@ async function openApiKeys(provider) {
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "Could not load API settings.");
     $("#api-summary").textContent = result.keys.map(key => key.key_name + ": " + (key.saved ? "saved" : "not saved")).join("; ");
-    showKeyForm(result.can_save_keys);
-    $("#api-local-instructions").hidden = result.can_save_keys;
+    showKeyForm(true);
     $("#api-status").textContent = "";
     if (canSaveKeys) $("#api-key").focus();
   } catch (error) {
@@ -694,11 +693,9 @@ function minutesLeft(until) {
 
 function showAccess() {
   const locked = Boolean(access.locked_until && access.locked_until * 1000 > Date.now());
-  $("#password-summary").textContent = !access.password_set ? "Not set, so only this computer can open Veyra"
-    : locked ? "Sign-in is locked after too many wrong passwords" : "Other devices sign in with it";
-  $("#unlock-sign-in").hidden = !(access.local && locked);
-  if (locked) $("#unlock-summary").textContent = "Locked for " + minutesLeft(access.locked_until);
-  $("#sign-out").hidden = access.local;
+  $("#password-summary").textContent = locked ?
+    "Sign-in is locked for " + minutesLeft(access.locked_until) + " after too many wrong passwords" :
+    "Every browser signs in with it";
 }
 
 async function loadAccess() {
@@ -715,14 +712,6 @@ settings.addEventListener("toggle", () => { if (settings.open) loadAccess(); });
 
 $("#password-settings").addEventListener("click", () => {
   settings.open = false;
-  // This computer can set or replace the password without the old one; other devices need it.
-  const current = !access.local;
-  $("#current-password-field").hidden = !current;
-  $("#current-password").required = current;
-  $("#password-title").textContent = access.password_set ? "Change password" : "Set a password";
-  $("#password-intro").textContent = access.password_set ?
-    "Other devices sign in with this password. Saving a new one signs out every device" + (current ? " except this one." : ".") :
-    "Other devices can open Veyra once a password is set. Choose one you don’t use anywhere else.";
   passwordDialog.showModal();
 });
 $("#password-cancel").addEventListener("click", () => passwordDialog.close());
@@ -736,18 +725,14 @@ $("#password-form").addEventListener("submit", async event => {
     $("#password-status").textContent = "The new passwords do not match.";
     return;
   }
-  const first = !access.password_set;
   saving.password = true;
   $("#password-status").textContent = "Saving…";
   $("#password-save").disabled = $("#password-cancel").disabled = true;
   refresh();
   try {
     await polling;  // The old session ends with the change; don't let a poll land in between.
-    const request = {new_password: password};
-    if (!access.local) request.current_password = $("#current-password").value;
-    await supervisor("password", request);
-    notice = first ? "Password saved. Other devices can now sign in with it." :
-      "Password changed. Every other device was signed out.";
+    await supervisor("password", {current_password: $("#current-password").value, new_password: password});
+    notice = "Password changed. Every other browser was signed out.";
     passwordDialog.close();
   } catch (error) {
     $("#password-status").textContent = error.message;
@@ -757,17 +742,6 @@ $("#password-form").addEventListener("submit", async event => {
     await loadAccess();
     refresh();
   }
-});
-
-$("#unlock-sign-in").addEventListener("click", async () => {
-  try {
-    await supervisor("unlock", {});
-    notice = "Sign-in unlocked. Other devices can try their password again.";
-  } catch (error) {
-    notice = error.message;
-  }
-  await loadAccess();
-  refresh();
 });
 
 $("#sign-out").addEventListener("click", async () => {

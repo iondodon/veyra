@@ -57,10 +57,9 @@
         </section>
         <section class="menu-section" aria-labelledby="settings-access">
           <h3 id="settings-access">Keys and access</h3>
-          <button type="button" data-api-keys>API keys<small>Save OpenAI, Anthropic or Gemini keys on this computer</small></button>
-          <button id="password-settings" type="button">Password for other devices<small id="password-summary">Checking</small></button>
-          <button id="unlock-sign-in" type="button" hidden>Unlock sign-in<small id="unlock-summary"></small></button>
-          <button id="sign-out" type="button" hidden>Sign out of this device<small>Ask for the password here next time</small></button>
+          <button type="button" data-api-keys>API keys<small>Save OpenAI, Anthropic or Gemini keys for Veyra</small></button>
+          <button id="password-settings" type="button">Change password<small id="password-summary">Every browser signs in with it</small></button>
+          <button id="sign-out" type="button">Sign out<small>Ask for the password in this browser next time</small></button>
           <a class="menu-link" href="/recovery">Recovery<small>Restart Veyra or go back to a working version</small></a>
           <p id="access-problem" class="access-problem" role="alert" hidden></p>
         </section>
@@ -74,12 +73,10 @@
   </div>
   <dialog id="password-dialog" aria-labelledby="password-title">
     <form id="password-form" class="password-form">
-      <h2 id="password-title">Password for other devices</h2>
-      <p id="password-intro">Other devices sign in with this password to use Veyra. Saving a new one signs out every device.</p>
-      <div id="current-password-field" hidden>
-        <label for="current-password">Current password</label>
-        <input id="current-password" type="password" autocomplete="current-password" maxlength="256">
-      </div>
+      <h2 id="password-title">Change password</h2>
+      <p>Every browser signs in with Veyra’s password, this one included. Saving a new one signs out every other browser.</p>
+      <label for="current-password">Current password</label>
+      <input id="current-password" type="password" autocomplete="current-password" maxlength="256" required>
       <label for="new-password">New password <span>(at least 8 characters)</span></label>
       <input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="256" required>
       <label for="confirm-password">Confirm new password</label>
@@ -96,7 +93,6 @@
       <h2 id="api-title">API keys</h2>
       <p>Save a key to use an API instead of a subscription. API usage is billed by the provider, separately from any subscription.</p>
       <p id="api-summary"></p>
-      <p id="api-local-instructions" hidden>Keys can only be saved from the computer running Veyra. Open <a href="http://localhost:3000" target="_blank" rel="noopener noreferrer">localhost:3000</a> there; the key then works from every device.</p>
       <div id="api-key-fields" hidden>
         <label for="api-provider">Service</label>
         <select id="api-provider" required>
@@ -107,7 +103,7 @@
         </select>
         <label for="api-key">API key</label>
         <input id="api-key" type="password" autocomplete="off" minlength="8" maxlength="4096" spellcheck="false" required disabled>
-        <p class="key-help">Stored privately on this computer. Never added to chat history or sent to the model.</p>
+        <p class="key-help">Stored privately on the computer running Veyra. Never added to chat history or sent to the model. From another device, send keys only over an encrypted connection such as Tailscale.</p>
       </div>
       <p id="api-status" role="status"></p>
       <div class="password-actions">

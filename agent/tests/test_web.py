@@ -72,11 +72,9 @@ class WebTest(unittest.TestCase):
     def tearDown(self):
         self.stop()
 
-    def request(self, method, path, body=None, remote=False, client=None, headers=None):
-        """A request as the front door passes it on: from this computer, or a signed-in device."""
-        sent = {"Host": "veyra", "X-Veyra-Client": client or ("remote" if remote else "local"), **(headers or {})}
-        if client == "":
-            del sent["X-Veyra-Client"]
+    def request(self, method, path, body=None, headers=None):
+        """A request as the front door passes it on, from any signed-in browser."""
+        sent = {"Host": "veyra", **(headers or {})}
         if body is not None:
             body = json.dumps(body)
             sent.update({"Content-Type": "application/json", "Content-Length": str(len(body.encode()))})
@@ -120,7 +118,7 @@ class Chat(WebTest):
                                              "code_shown_by": None, "web_search": True,
                                              "sign_in_step": None})
         self.assertTrue(status["ready"])
-        self.assertTrue(status["local_client"])
+        self.assertNotIn("local_client", status)
 
     def test_invalid_messages_and_paths_are_refused(self):
         self.assertEqual(self.say("")[0], 400)
@@ -134,7 +132,7 @@ class Chat(WebTest):
         for body in ("null", "{nope", "[1, 2]"):
             connection = SocketConnection(self.socket)
             connection.request("POST", "/api/messages", body=body, headers={
-                "X-Veyra-Client": "local", "Content-Type": "application/json"})
+                "Content-Type": "application/json"})
             self.assertEqual(connection.getresponse().status, 400, body)
             connection.close()
 
@@ -231,14 +229,13 @@ class Sessions(WebTest):
 
 
 class Clients(WebTest):
-    """The front door says who is asking; the agent only listens on its private socket."""
+    """Every signed-in browser is the same to the agent, which only listens on its private socket."""
 
-    def test_the_front_door_says_whether_this_computer_is_asking(self):
-        self.assertTrue(self.events()["status"]["local_client"])
-        self.assertFalse(self.events(remote=True)["status"]["local_client"])
-        for unknown in ("", "LOCAL", "local, remote"):
-            with self.subTest(header=unknown):
-                self.assertFalse(self.events(client=unknown)["status"]["local_client"])
+    def test_no_browser_is_special(self):
+        for headers in ({}, {"X-Veyra-Client": "local"}, {"X-Veyra-Client": "remote"}):
+            with self.subTest(headers=headers):
+                status = self.request("GET", "/api/events?after=0", headers=headers)[1]["status"]
+                self.assertNotIn("local_client", status)
 
     def test_the_socket_is_private_and_removed_on_close(self):
         self.assertEqual(self.socket.stat().st_mode & 0o777, 0o600)
@@ -254,7 +251,7 @@ class Clients(WebTest):
         big = {"text": "x" * 400_000}
         self.assertEqual(self.request("POST", "/api/messages", big)[0], 413)
         self.assertEqual(self.request("POST", "/api/nothing", big)[0], 404)
-        self.assertEqual(self.request("POST", "/api/keys", big, remote=True)[0], 403)
+        self.assertEqual(self.request("POST", "/api/keys", big)[0], 413)
         self.assertEqual(self.say("Still here")[0], 202)
 
     def test_there_is_no_password_route_any_more(self):
@@ -262,45 +259,41 @@ class Clients(WebTest):
                                                                 "new_password": "a-new-password"})[0], 404)
         self.assertNotIn("password_is_default", self.events()["status"])
 
-    def test_host_browser_sign_in_links_only_reach_this_computer(self):
+    def test_host_browser_sign_in_links_reach_every_browser(self):
         self.say("Use my ChatGPT subscription.")
         wait_for(lambda: self.app.conversation.status["sign_in_url"])
         self.assertEqual(self.events()["status"]["service"]["sign_in_url"], "https://sign-in.example/chatgpt")
-        remote = self.events(remote=True)["status"]["service"]
-        self.assertIsNone(remote["sign_in_url"])
+        self.assertEqual(self.events(headers={"X-Veyra-Client": "remote"})["status"]["service"]["sign_in_url"],
+                         "https://sign-in.example/chatgpt")
 
-    def test_claude_sign_in_finishes_from_another_device_with_a_pasted_code(self):
-        remote = dict(remote=True)
+    def test_claude_sign_in_finishes_with_a_pasted_code(self):
         self.world.link_ready.clear()
         self.world.steps = ["Downloading Claude Code: 48 of 112 MB"]
         self.say("Use my Claude subscription.")
-        wait_for(lambda: self.events(**remote)["status"]["service"]["sign_in_step"]
+        wait_for(lambda: self.events()["status"]["service"]["sign_in_step"]
                  == "Downloading Claude Code: 48 of 112 MB")
         self.world.link_ready.set()
         wait_for(lambda: self.app.conversation.status["sign_in_url"])
-        self.assertIsNone(self.events(**remote)["status"]["service"]["sign_in_step"])
-        service = self.events(**remote)["status"]["service"]
+        self.assertIsNone(self.events()["status"]["service"]["sign_in_step"])
+        service = self.events()["status"]["service"]
         self.assertEqual((service["sign_in_url"], service["code_shown_by"]), ("https://sign-in.example/claude", "Claude"))
         for body in ({}, {"code": ""}, {"code": 5}, {"code": "x" * 4097}):
-            self.assertEqual(self.request("POST", "/api/sign-in-code", body, **remote)[0], 400)
-        status, result, _ = self.request("POST", "/api/sign-in-code", {"code": "nonsense"}, **remote)
+            self.assertEqual(self.request("POST", "/api/sign-in-code", body)[0], 400)
+        status, result, _ = self.request("POST", "/api/sign-in-code", {"code": "nonsense"})
         self.assertEqual(status, 409)
         self.assertIn("isn't a Claude sign-in code", result["error"])
-        self.assertEqual(self.request("POST", "/api/sign-in-code", {"code": "good-code#state-1234"}, **remote)[0], 200)
+        self.assertEqual(self.request("POST", "/api/sign-in-code", {"code": "good-code#state-1234"})[0], 200)
         wait_for(lambda: self.app.conversation.status["connected"])
         self.assertNotIn("good-code", json.dumps(self.events()), "Codes never enter the chat log.")
-        status, result, _ = self.request("POST", "/api/sign-in-code", {"code": "good-code#state-1234"}, **remote)
+        status, result, _ = self.request("POST", "/api/sign-in-code", {"code": "good-code#state-1234"})
         self.assertEqual(status, 409)
         self.assertIn("No sign-in is waiting", result["error"])
 
-    def test_api_keys_are_saved_only_from_this_computer(self):
+    def test_api_keys_are_saved_from_any_signed_in_browser(self):
         body = {"provider": "openai", "key": "sk-test-openai-123"}
-        self.assertEqual(self.request("POST", "/api/keys", body, remote=True)[0], 403)
-        self.assertEqual(self.request("POST", "/api/keys", body, client="")[0], 403)
-        self.assertFalse(self.request("GET", "/api/keys", remote=True)[1]["can_save_keys"])
         self.assertEqual(self.request("POST", "/api/keys", body)[0], 200)
         keys = self.request("GET", "/api/keys")[1]
-        self.assertTrue(keys["can_save_keys"])
+        self.assertNotIn("can_save_keys", keys)
         self.assertEqual(keys["keys"][0], {"provider": "openai", "key_name": "OPENAI_API_KEY", "saved": True})
         self.assertEqual([key["key_name"] for key in keys["keys"]], ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"])
         self.assertNotIn("sk-test", json.dumps(keys))
@@ -405,6 +398,11 @@ class Pages(unittest.TestCase):
         self.assertIn('"/supervisor/api/"', script)
         self.assertNotIn("Authorization", script)
         self.assertNotIn("veyra / veyra", html)
+        # Every browser is the same: no unlock button, the current password always asked.
+        for gone in ("unlock-sign-in", "current-password-field", "api-local-instructions"):
+            self.assertNotIn(gone, html + script)
+        self.assertNotIn("local_client", script)
+        self.assertRegex(html, r'<input id="current-password"[^>]*required')
 
     def test_the_web_search_switch_saves_without_a_chat_message(self):
         web = Path(__file__).resolve().parents[1] / "web"

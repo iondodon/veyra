@@ -3,7 +3,7 @@
 Veyra has two programs that live in this repository:
 
 - **The supervisor** (`supervisor/`) runs the agent from the checked-out Git commit, restarts it when
-  `HEAD` changes, and is Veyra's front door on port 3000: it signs other devices in, serves the recovery
+  `HEAD` changes, and is Veyra's front door on port 3000: it signs every browser in, serves the recovery
   page, and passes everything else to the agent. It never imports agent code.
 - **The agent** (`agent/`) is the web app behind the front door, the conversation with the model, and
   the connections to the six services. Veyra rewrites this part of itself.
@@ -23,9 +23,9 @@ The supervisor knows only this much about the agent:
    recovery page.
 3. The agent stops on SIGTERM within five seconds, or it is killed.
 4. The agent serves HTTP only on the Unix socket named by `VEYRA_SOCKET` (`state/run/veyra.sock`, in a
-   0700 folder). Each request carries `X-Veyra-Client: local` (this computer) or `remote` (a signed-in
-   device); the front door sets it, and browsers can't reach the socket to fake it. The agent leaves
-   `/sign-in`, `/recovery` and `/supervisor/` to the front door.
+   0700 folder), which browsers can't reach. Every request on it comes from a signed-in browser, and
+   the agent treats them all the same. The agent leaves `/sign-in`, `/recovery` and `/supervisor/` to
+   the front door.
 
 A new commit is a new version: the supervisor stops the running agent and starts the new one. If the
 agent keeps running for ten seconds, its commit is recorded as the last working version, which the
@@ -40,7 +40,7 @@ recovery page can restore.
 | `repository.py` | Read-only Git questions: the checked-out commit and changes under `agent/`. |
 | `recovery.py` | Retry, discard and restore, each confirmed through a short-lived preview. |
 | `front_door.py` | Port 3000: host and origin checks, sign-in, the recovery page and its API, and passing requests to the agent's socket. While the agent doesn't answer, pages get the recovery page. |
-| `access.py` | The password for other devices, signed session cookies and the soft lock. |
+| `access.py` | Veyra's password, signed session cookies and the soft lock. |
 | `journal.py` | Diagnostics for the page and `supervisor.log`. |
 | `page/` | The recovery and sign-in pages. They use no agent files, so they work when the agent can't start. |
 
@@ -50,7 +50,7 @@ recovery page can restore.
 
 | Path | Owner | Holds |
 |---|---|---|
-| `state/supervisor/` | supervisor | `lock` (one supervisor per repository), `supervisor.log`, `last_working.json`, `access.json` (the password hash for other devices, the session key and the soft lock; 0600) |
+| `state/supervisor/` | supervisor | `lock` (one supervisor per repository), `supervisor.log`, `last_working.json`, `access.json` (the password hash, the session key and the soft lock; 0600; deleting it forgets the password) |
 | `state/run/` | supervisor | `veyra.sock`, the agent's socket. Private to the owner (0700/0600). |
 | `state/veyra.db` | agent | The chat log and settings (chosen service). No secrets. |
 | `state/secrets/` | agent | `vault.db`: API keys and ChatGPT tokens. `claude/`: Claude Code's own sign-in. `gemini/`: the Antigravity CLI's private home with its Google sign-in. Private to the owner (0700/0600). |
@@ -127,30 +127,28 @@ chat log as the reply's `search` field, which the page lists under the reply.
 ## Front door
 
 Port 3000 on every interface (`VEYRA_WEB_PORT` changes it). Hosts must be IP addresses or `localhost`,
-never DNS names, and POSTs must come from the page's own origin. A loopback address with a `localhost`
-or `127.0.0.1` Host header is this computer and never signs in. Other devices sign in with the
-password for other devices and then carry an HttpOnly, SameSite=Strict session cookie for 30 days;
-without it, pages redirect to `/sign-in` and API calls get 401. There is no default password: until the
-owner sets one on this computer, other devices can't sign in. Five wrong passwords in a row lock
-sign-in for five minutes, doubling up to an hour; the right password or this computer unlocks it.
+never DNS names, and POSTs must come from the page's own origin. Every browser, the computer running
+Veyra included, signs in with Veyra's password and then carries an HttpOnly, SameSite=Strict session
+cookie for 30 days; without it, pages redirect to `/sign-in` and API calls get 401. There is no default
+password: while none exists, `/sign-in` asks the first visitor to set one, and that browser is signed
+in. Five wrong passwords in a row lock sign-in for five minutes, doubling up to an hour; the lock runs
+out on its own.
 
 | Route | Purpose |
 |---|---|
 | `GET /sign-in` | The sign-in page. Open to everyone, like its script, styles and the two routes below. |
-| `GET /supervisor/api/access` | `{local, signed_in, password_set, locked_until}`. |
+| `GET /supervisor/api/access` | `{signed_in, password_set, locked_until}`. |
 | `POST /supervisor/api/sign-in` | `{password}`. Sets the session cookie. |
-| `POST /supervisor/api/sign-out` | `{}`. Ends this device's session. |
-| `POST /supervisor/api/password` | `{new_password, current_password?}`. The first password is set on this computer, which never needs the current one. Every device is signed out; the device that changed it gets a fresh session. |
-| `POST /supervisor/api/unlock` | `{}`. This computer only. |
+| `POST /supervisor/api/sign-out` | `{}`. Ends this browser's session. |
+| `POST /supervisor/api/password` | `{new_password, current_password?}`. Open to anyone while there is no password, which sets the first one; after that it needs a session and the current password. Every other browser is signed out; the caller gets a fresh session. |
 | `GET /recovery` | The recovery page. |
-| `GET /supervisor/api/recovery` | The supervisor's status, `answering` (the agent answers on its socket) and `local`. |
-| `POST /supervisor/api/recovery/preview` and `/action` | Retry, discard and restore. From another device, discard and restore need `password` too. |
-| Anything else | Passed to the agent's socket with only `Content-Type`, `Accept`, `Accept-Language`, `User-Agent`, the conditional headers and `Range`/`If-Range`, plus `X-Veyra-Client`. Bodies stream both ways (up to 1 GiB in). Cookies and credentials stay at the front door. When the agent doesn't answer, a page request gets the recovery page (503), which reloads into the chat once the agent answers; API calls get 503. |
+| `GET /supervisor/api/recovery` | The supervisor's status and `answering` (the agent answers on its socket). |
+| `POST /supervisor/api/recovery/preview` and `/action` | Retry, discard and restore, each confirmed through a short-lived preview. |
+| Anything else | Passed to the agent's socket with only `Content-Type`, `Accept`, `Accept-Language`, `User-Agent`, the conditional headers and `Range`/`If-Range`. Bodies stream both ways (up to 1 GiB in). Cookies and credentials stay at the front door. When the agent doesn't answer, a page request gets the recovery page (503), which reloads into the chat once the agent answers; API calls get 503. |
 
 ## Web API
 
-The agent's routes, reached through the front door. `local` requests come from the computer running
-Veyra; everything else counts as another device.
+The agent's routes, reached through the front door by any signed-in browser.
 
 | Route | Purpose |
 |---|---|

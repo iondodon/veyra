@@ -25,6 +25,7 @@ class SupervisorProcessTests(unittest.TestCase):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.pid_file = Path(scratch.name) / "agent.pid"
+        self.cookie = None
 
     def launch(self, port=None):
         process = subprocess.Popen(
@@ -42,14 +43,26 @@ class SupervisorProcessTests(unittest.TestCase):
         process.communicate()
 
     def api(self, path="/supervisor/api/recovery", payload=None):
+        if self.cookie is None:
+            self.cookie = self.claim()
+        return json.loads(self.http(path, payload, {"Cookie": self.cookie})[2])
+
+    def claim(self):
+        """Set the fresh repository's first password, as its first visitor; return that session."""
+        status, headers, _ = self.http("/supervisor/api/password", {"new_password": "supervisor test"})
+        if status != 200:
+            raise OSError(f"couldn't set the first password ({status})")
+        return headers["Set-Cookie"].split(";")[0]
+
+    def http(self, path, payload=None, headers=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         try:
             connection.request("POST" if payload else "GET", path,
                                body=json.dumps(payload) if payload else None,
                                headers={"Origin": f"http://127.0.0.1:{self.port}",
-                                        "Content-Type": "application/json"})
+                                        "Content-Type": "application/json", **(headers or {})})
             response = connection.getresponse()
-            return json.loads(response.read())
+            return response.status, response.headers, response.read()
         finally:
             connection.close()
 

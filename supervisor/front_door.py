@@ -2,16 +2,15 @@
 
 The front door listens on every interface (port 3000 unless VEYRA_WEB_PORT says otherwise). The
 agent never listens on the network: it serves HTTP on a Unix socket only the owner can open, and
-the front door forwards each request there, saying who sent it:
+the front door forwards each request there once the browser has signed in.
 
-- **This computer**: a loopback address with a ``localhost`` or ``127.0.0.1`` Host header. It never
-  signs in.
-- **Another device**: signs in on ``/sign-in`` with the owner's password (``access.py``) and then
-  carries a session cookie. Without one, pages redirect to ``/sign-in`` and API calls get 401.
+Every browser is treated the same, the computer running Veyra included: it signs in on
+``/sign-in`` with Veyra's password (``access.py``) and then carries a session cookie. Without one,
+pages redirect to ``/sign-in`` and API calls get 401. Until a password exists, ``/sign-in`` asks
+the first visitor to set it.
 
 Host names are refused, so a hostile website can't reach Veyra through DNS rebinding, and POSTs must
-come from the page's own origin. Browsers can't set the header that tells the agent who is asking:
-only the front door adds it, on a socket browsers can't reach.
+come from the page's own origin.
 
 The front door owns ``/sign-in``, ``/recovery`` and everything under ``/supervisor/``. When the
 agent doesn't answer, a page request gets the recovery page instead of an error, so the way back is
@@ -39,16 +38,16 @@ ASSETS = {
     "/supervisor/recovery.js": ("recovery.js", "text/javascript; charset=utf-8"),
     "/supervisor/sign-in.js": ("sign-in.js", "text/javascript; charset=utf-8"),
 }
-# What another device may open before it signs in.
+# What a browser may open before it signs in. Setting the password is open only while none exists.
 OPEN = {"/sign-in", "/supervisor/style.css", "/supervisor/sign-in.js", "/supervisor/api/access",
         "/supervisor/api/sign-in"}
+PASSWORD = "/supervisor/api/password"
 MAX_BODY_BYTES = 100_000          # The front door's own JSON.
 MAX_FORWARDED_BYTES = 1 << 30     # Bodies streamed to the agent, which sets its own limits too.
 CHUNK_BYTES = 64 << 10
 DRAIN_BYTES = 16 << 20            # After an early refusal, read this much more so the answer arrives cleanly.
 AGENT_TIMEOUT_SECONDS = 30
 PROBE_TIMEOUT_SECONDS = 1
-CLIENT_HEADER = "X-Veyra-Client"
 # Request headers the agent may see. Cookies and credentials stay at the front door.
 FORWARDED_REQUEST_HEADERS = ("Content-Type", "Accept", "Accept-Language", "User-Agent",
                              "If-None-Match", "If-Modified-Since", "Range", "If-Range")
@@ -88,7 +87,7 @@ class FrontDoor:
         """Whether the agent answers on its socket right now."""
         connection = AgentConnection(self.agent_socket, PROBE_TIMEOUT_SECONDS)
         try:
-            connection.request("GET", "/_health", headers={CLIENT_HEADER: "local"})
+            connection.request("GET", "/_health")
             return connection.getresponse().status < 500
         except (OSError, http.client.HTTPException):
             return False
@@ -155,11 +154,6 @@ class _Handler(BaseHTTPRequestHandler):
             return False
         return address.is_global and not address.is_multicast
 
-    def local(self) -> bool:
-        port = self.server.server_port
-        return (ipaddress.ip_address(self.client_address[0]).is_loopback
-                and self.headers.get("Host") in (f"localhost:{port}", f"127.0.0.1:{port}"))
-
     def signed_in(self) -> bool:
         return self.server.owner.access.signed_in(self.headers.get("Cookie"))
 
@@ -185,16 +179,15 @@ class _Handler(BaseHTTPRequestHandler):
                 raise _Refusal(403, "Open Veyra using this computer's IP address or localhost.")
             if self.command == "POST" and self.headers.get_all("Origin", []) != [f"http://{self.headers['Host']}"]:
                 raise _Refusal(403, "Send requests from the Veyra page.")
-            local = self.local()
-            if not local and path not in OPEN and not self.signed_in():
+            if not self.may_enter(path):
                 if self.wants_page(path) or path in PAGES:
                     return self.redirect("/sign-in" + (f"?next={path}" if path != "/" and SAFE_NEXT.fullmatch(path) else ""))
                 raise _Refusal(401, "Sign in to keep using Veyra.")
             if path in PAGES or path in ASSETS or path.startswith("/supervisor/"):
                 if self.command == "HEAD":
                     raise _Refusal(405, "Use GET.")
-                return self.serve_own(path, local)
-            return self.forward(path, local)
+                return self.serve_own(path)
+            return self.forward(path)
         except _Refusal as refusal:
             return self.send_json(refusal.status, {"error": str(refusal)})
         except AccessError as error:
@@ -202,7 +195,12 @@ class _Handler(BaseHTTPRequestHandler):
         except (RecoveryError, GitError) as error:
             return self.send_json(409, {"error": str(error)})
 
-    def serve_own(self, path, local):
+    def may_enter(self, path) -> bool:
+        if path in OPEN or self.signed_in():
+            return True
+        return path == PASSWORD and not self.server.owner.access.state()["password_set"]
+
+    def serve_own(self, path):
         owner = self.server.owner
         if self.command == "GET":
             if path in PAGES:
@@ -210,43 +208,30 @@ class _Handler(BaseHTTPRequestHandler):
             if path in ASSETS:
                 return self.send_file(*ASSETS[path])
             if path == "/supervisor/api/access":
-                return self.send_json(200, {"local": local, "signed_in": local or self.signed_in(),
-                                            **owner.access.state()})
+                return self.send_json(200, {"signed_in": self.signed_in(), **owner.access.state()})
             if path == "/supervisor/api/recovery":
-                return self.send_json(200, {**owner.status(), "answering": owner.agent_answers(), "local": local})
+                return self.send_json(200, {**owner.status(), "answering": owner.agent_answers()})
             raise _Refusal(404, "Page not found.")
         if path == "/supervisor/api/sign-in":
-            if local:
-                raise _Refusal(409, "This computer doesn't need to sign in.")
             session = owner.access.sign_in(self.read_json().get("password"))
             return self.send_json(200, {"ok": True}, session=session)
         if path == "/supervisor/api/sign-out":
             self.read_json()
             return self.send_json(200, {"ok": True}, session="")
-        if path == "/supervisor/api/password":
+        if path == PASSWORD:
             payload = self.read_json()
-            session = owner.access.set_password(payload.get("new_password"), payload.get("current_password"),
-                                                local=local)
-            return self.send_json(200, {"ok": True}, session=None if local else session)
-        if path == "/supervisor/api/unlock":
-            self.read_json()
-            if not local:
-                raise _Refusal(403, "Unlock sign-in on the computer running Veyra.")
-            owner.access.unlock()
-            return self.send_json(200, {"ok": True})
+            session = owner.access.set_password(payload.get("new_password"), payload.get("current_password"))
+            return self.send_json(200, {"ok": True}, session=session)
         if path == "/supervisor/api/recovery/preview":
             return self.send_json(200, owner.recovery.preview(self.read_json().get("action")))
         if path == "/supervisor/api/recovery/action":
-            payload = self.read_json()
-            if not local and payload.get("action") in ("discard", "restore"):
-                owner.access.verify(payload.get("password"), "change Veyra's code from another device")
-            owner.recovery.request({key: value for key, value in payload.items() if key != "password"})
+            owner.recovery.request(self.read_json())
             return self.send_json(202, {"ok": True})
         raise _Refusal(404, "Page not found.")
 
     # Passing requests to the agent ----------------------------------------------------------
 
-    def forward(self, path, local):
+    def forward(self, path):
         """Pass the request to the agent's socket, streaming the body both ways."""
         length = 0
         if self.command == "POST":
@@ -273,7 +258,6 @@ class _Handler(BaseHTTPRequestHandler):
                     connection.putheader(name, self.headers[name])
             if self.command == "POST":
                 connection.putheader("Content-Length", str(length))
-            connection.putheader(CLIENT_HEADER, "local" if local else "remote")
             connection.endheaders()
             remaining = length
             while remaining > 0:

@@ -117,25 +117,22 @@ class App:
 
     # What the web server asks ------------------------------------------------------------
 
-    def status(self, local):
+    def status(self):
         service = dict(self.conversation.status)
         service["sign_in_step"] = self.conversation.sign_in_step()
         approval_id = service.pop("approval_id")
-        if not local and not service["code_shown_by"]:
-            service["sign_in_url"] = None  # That sign-in's callback only works on Veyra's computer.
         job = self.job
         working = int(time.monotonic() - self.started) if job else None
         return {"ready": self.ready, "busy": self.busy, "working_seconds": working,
                 "stopping": bool(job and job.cancelled),
                 "approval_id": approval_id, "service": service,
-                "session_id": self.session_id, "ui_version": self.session_id, "commit": self.commit,
-                "local_client": local}
+                "session_id": self.session_id, "ui_version": self.session_id, "commit": self.commit}
 
-    def events(self, after, local):
+    def events(self, after):
         start = max(after, self.session_start)
         events = self.store.events_after(start)
         return {"events": events, "cursor": events[-1]["id"] if events else start,
-                "has_more": len(events) == PAGE_SIZE, "status": self.status(local)}
+                "has_more": len(events) == PAGE_SIZE, "status": self.status()}
 
     def submit(self, payload):
         if not isinstance(payload, dict):
@@ -198,9 +195,9 @@ class App:
             return 409, {"error": problem}
         return 200, {"ok": True, "web_search": self.conversation.web_search()}
 
-    def key_settings(self, local):
+    def key_settings(self):
         saved = self.vault.saved_api_keys()
-        return {"can_save_keys": local, "keys": [
+        return {"keys": [
             {"provider": name, "key_name": variable, "saved": saved[name]}
             for name, variable in API_KEY_NAMES.items()]}
 
@@ -215,7 +212,7 @@ class App:
             except VaultError as error:
                 return 400, {"error": str(error)}
         name = NAMES[payload["provider"]]
-        self.post(f"Your {name} API key is saved on this computer and will be available after a reboot. "
+        self.post(f"Your {name} API key is saved on the computer running Veyra and will be available after a reboot. "
                   f"You can now ask me to use the {name} API.")
         return 200, {"ok": True}
 
