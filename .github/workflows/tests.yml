@@ -28,9 +28,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
-      - name: macOS firewall state
+      - name: How long this Mac takes to look up its own name
         if: runner.os == 'macOS'
-        run: echo "::notice title=Firewall::$(/usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate)"
+        run: python3 -c "import socket, time; t = time.time(); socket.getfqdn('0.0.0.0'); print(f'::notice title=Name lookup::{time.time() - t:.1f} s')"
       - name: Start script and self-test
         run: agent/START --self-test
       - name: Supervisor tests

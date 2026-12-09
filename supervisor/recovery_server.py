@@ -19,6 +19,7 @@ import ipaddress
 import json
 from pathlib import Path
 import re
+import socketserver
 import threading
 from urllib.parse import urlsplit
 
@@ -71,6 +72,12 @@ class RecoveryServer:
 
 class _HTTPServer(ThreadingHTTPServer):
     daemon_threads = True
+
+    def server_bind(self):
+        # ThreadingHTTPServer would also look up this computer's own name (socket.getfqdn), which can
+        # stall startup for many seconds on macOS. Nothing here uses that name.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request, client_address):
         pass  # Pages often close sockets mid-response while reloading.

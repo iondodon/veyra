@@ -1,4 +1,5 @@
 import http.client
+import http.server
 import json
 import os
 import re
@@ -18,7 +19,7 @@ import cancellation
 from conversation import STOPPED
 from providers import CommandResult, Reply
 from providers.web_search import Search
-from server import MAX_BODY, WebServer, load_pages
+from server import MAX_BODY, Server, WebServer, load_pages
 from support import World, wait_for
 
 
@@ -527,6 +528,15 @@ class Pages(unittest.TestCase):
             self.assertTrue((web / "fonts" / name).is_file(), name)
         self.assertTrue((web / "fonts/OFL-Noto.txt").is_file())
         self.assertNotIn("googleapis", css)
+
+
+class Starting(unittest.TestCase):
+    def test_serving_on_every_address_never_looks_up_this_computers_name(self):
+        """The lookup HTTPServer does can stall startup for many seconds on macOS."""
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("looked up this computer's name")):
+            server = Server(("0.0.0.0", 0), http.server.BaseHTTPRequestHandler)
+        self.addCleanup(server.server_close)
+        self.assertGreater(server.server_port, 0)
 
 
 class Ready(unittest.TestCase):

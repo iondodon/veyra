@@ -8,13 +8,14 @@ import json
 import re
 import time
 import unittest
+from unittest import mock
 
 from support import SUPERVISOR, make_repository, write
 
 from access import Access
 from journal import Journal
 from recovery import Recovery
-from recovery_server import RecoveryServer
+from recovery_server import RecoveryServer, _Handler, _HTTPServer
 from repository import Repository
 
 CSP = ("default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; "
@@ -343,6 +344,16 @@ class PageRules(unittest.TestCase):
         self.assertNotIn("location.reload", script, "It no longer stands in for the agent's pages.")
         for path in re.findall(r'call\("([^"]+)"', script):
             self.assertTrue(path.startswith("/api/"), path)
+
+
+
+class StartingTests(unittest.TestCase):
+    def test_serving_on_every_address_never_looks_up_this_computers_name(self):
+        """The lookup ThreadingHTTPServer does can stall startup for many seconds on macOS."""
+        with mock.patch("socket.getfqdn", side_effect=AssertionError("looked up this computer's name")):
+            server = _HTTPServer(("0.0.0.0", 0), _Handler)
+        self.addCleanup(server.server_close)
+        self.assertGreater(server.server_port, 0)
 
 
 if __name__ == "__main__":

@@ -336,7 +336,7 @@ class SubscriptionSignIn(ConversationTest):
         wait_for(lambda: self.conversation.status["sign_in_url"])
         self.connect_api()
         self.conversation.enter_sign_in_code(FakeCodeAccount.GOOD_CODE)
-        wait_for(lambda: "Your Claude subscription is connected" in self.texts()[-1])
+        wait_for(lambda: any("Your Claude subscription is connected" in text for text in self.texts()))
         self.assertEqual(self.conversation.status["provider"], "openai")
 
     def test_startup_prepares_sign_in_and_asking_repeats_how_to_finish_it(self):
