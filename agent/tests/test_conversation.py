@@ -216,8 +216,8 @@ class SubscriptionSignIn(ConversationTest):
         self.assertIn("copy its address and paste it into the box below", prompt)
         self.assertFalse(self.conversation.status["connected"])
         self.world.finish["chatgpt"].set()  # The last page reached Veyra's own computer.
-        wait_for(lambda: self.conversation.status["connected"])
-        self.assertEqual(self.texts()[-1], "I'm using your ChatGPT subscription. Model in use: gpt-plan-1.")
+        wait_for(lambda: self.texts()[-1] == "I'm using your ChatGPT subscription. Model in use: gpt-plan-1.")
+        self.assertTrue(self.conversation.status["connected"])
         self.assertIsNone(self.conversation.status["sign_in_url"])
         self.assertIsNone(self.conversation.status["pastes"])
 
@@ -257,8 +257,9 @@ class SubscriptionSignIn(ConversationTest):
         self.assertFalse(self.conversation.status["connected"])
         self.conversation.enter_sign_in_code(FakeCodeAccount.GOOD_CODE)
         self.assertEqual(self.texts("notice"), ["Finishing Claude sign-in…"])
-        wait_for(lambda: self.conversation.status["connected"])
-        self.assertEqual(self.texts()[-1], "I'm using your Claude subscription. Model in use: sonnet.")
+        # Connected is published a moment before the message says so: wait for the message.
+        wait_for(lambda: self.texts()[-1] == "I'm using your Claude subscription. Model in use: sonnet.")
+        self.assertTrue(self.conversation.status["connected"])
         self.assertIsNone(self.conversation.status["sign_in_url"])
         self.assertIsNone(self.conversation.status["code_shown_by"])
         self.assertNotIn("good-code", str(self.events), "Codes never enter the chat log.")
@@ -287,8 +288,8 @@ class SubscriptionSignIn(ConversationTest):
         self.assertIn("Google then shows a code", self.texts("sign_in")[-1])
         self.conversation.enter_sign_in_code(FakeCodeAccount.GOOD_CODE)
         self.assertEqual(self.texts("notice"), ["Finishing Gemini sign-in…"])
-        wait_for(lambda: self.conversation.status["connected"])
-        self.assertEqual(self.texts()[-1], "I'm using your Gemini subscription. Model in use: gemini-plan.")
+        wait_for(lambda: self.texts()[-1] == "I'm using your Gemini subscription. Model in use: gemini-plan.")
+        self.assertTrue(self.conversation.status["connected"])
 
     def test_a_missing_official_client_is_downloaded_first(self):
         original = self.world.account
