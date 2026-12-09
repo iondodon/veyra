@@ -56,8 +56,8 @@ use an encrypted tunnel such as Tailscale on networks you don't trust, above all
 
 ## Stop and recover
 
-Stop the supervisor with **Ctrl+C**. If a version won't start, open recovery at port 3001 (Settings
-links to it too). Retry, discard uncommitted changes, or return to the last working version. Recovery
+Stop the supervisor with **Ctrl+C**. If a version won't start, open recovery at port 3001; Veyra
+doesn't link to it, so bookmark it. Retry, discard uncommitted changes, or return to the last working version. Recovery
 belongs to the supervisor, so it works even when Veyra itself can't start. The supervisor never goes
 back to an older version on its own.
 

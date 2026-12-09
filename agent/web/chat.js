@@ -22,7 +22,7 @@ let cursor = 0;
 let connected = false;
 let historyLoaded = false;  // Entries already there when the page opens never animate.
 let notice = "";
-// Veyra's own sign-in; the supervisor's recovery page has its own, separate password.
+// Veyra's sign-in: whether a password is set, and until when sign-in is locked.
 let access = {password_set: true, locked_until: null};
 let polling = Promise.resolve();
 let stopping = false;       // A Stop request is on its way.
@@ -355,10 +355,6 @@ function refresh() {
   $("#connection").classList.toggle("online", online);
   $("#model-status").textContent = $("#settings-status").textContent = serviceLine();
   $("#version").textContent = COMMIT.test(status.commit || "") ? "version " + status.commit.slice(0, 7) : "";
-  // Recovery is the supervisor's own page, on its own port of this same computer.
-  const recovery = $("#recovery-link");
-  recovery.hidden = !Number.isInteger(status.recovery_port);
-  if (!recovery.hidden) recovery.href = `${location.protocol}//${location.hostname}:${status.recovery_port}/`;
   $$("[data-provider]").forEach(button => {
     const active = button.dataset.provider === service.provider;
     button.classList.toggle("active", active);

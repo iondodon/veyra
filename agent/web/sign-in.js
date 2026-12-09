@@ -1,7 +1,6 @@
 "use strict";
 // Signs a browser in with Veyra's password, or sets the first password when there is none. Veyra
 // answers with an HttpOnly session cookie, and the page moves on to where the person was going.
-// The supervisor's recovery page has its own, separate password.
 
 const $ = id => document.getElementById(id);
 const asked = new URLSearchParams(window.location.search).get("next") || "";

@@ -1,7 +1,6 @@
 """Veyra's web server: the chat page, its JSON API and sign-in, on Veyra's own port.
 
-The agent owns its address. It listens on every interface, on VEYRA_WEB_PORT (3000 unless set);
-the supervisor only starts and stops the agent and never touches this traffic.
+It listens on every interface, on VEYRA_WEB_PORT (3000 unless set).
 
 Every browser signs in with Veyra's password (``access.py``), the computer running Veyra included,
 and then carries a session cookie. Without one, pages redirect to ``/sign-in`` and API calls get

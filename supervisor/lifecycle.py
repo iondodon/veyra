@@ -1,27 +1,33 @@
 """Run the agent from the checked-out commit and follow HEAD.
 
 The agent is a black box: `agent/START` with no arguments, in its own process
-group. Whatever it serves and however it serves it is its own business. Its
-only duty here is to say when it is ready: VEYRA_READY_FD names a pipe it
-writes the line "ready" to. A new HEAD is a new version. A version that has
-said it is ready and keeps running for ten seconds becomes the last working
-version that recovery can restore. SIGTERM stops it; after five seconds the
-whole process group is killed.
+group, with the supervisor's environment unchanged except for NOTIFY_SOCKET.
+Whatever it serves and however it serves it is its own business. It says it is
+ready the way any service tells systemd: it sends "READY=1" to the datagram
+socket NOTIFY_SOCKET names (systemd's notify protocol). Each run gets its own
+private socket, open until that run exits; other notify messages are ignored. A new HEAD is a new version. A version that has said it is
+ready and keeps running for ten seconds becomes the last working version that
+recovery can restore. SIGTERM stops it; after five seconds the whole process
+group is killed.
 """
 
 import fcntl
 import os
 from pathlib import Path
+import shutil
 import signal
+import socket
 import subprocess
+import tempfile
 import threading
 import time
 
 from recovery import RecoveryError
 from repository import GitError
 
-READY_FD = "VEYRA_READY_FD"
-READY_LINE_BYTES = 64
+NOTIFY_SOCKET = "NOTIFY_SOCKET"
+NOTIFY_MESSAGE_BYTES = 4096
+NOTIFY_POLL_SECONDS = 0.25
 QUIET_AFTER_SECONDS = 60.0  # When a version that hasn't said it is ready gets a note in the log.
 POLL_INTERVAL_SECONDS = 0.25
 RESTART_DELAY_SECONDS = 1.0
@@ -91,24 +97,27 @@ class AgentProcess:
     """One run of agent/START and everything in its process group."""
 
     def __init__(self, agent_dir: Path, on_line, env=None):
-        # A fresh pipe for each run, so only this run can say it is ready.
-        read_end, write_end = os.pipe()
+        # A fresh socket in a private folder for each run, so only this run can say it is ready.
+        self._notify_dir = tempfile.mkdtemp(prefix="veyra-notify-")
+        self._notify_lock = threading.Lock()
+        self._notify = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         try:
+            path = os.path.join(self._notify_dir, "notify")
+            self._notify.bind(path)
+            self._notify.settimeout(NOTIFY_POLL_SECONDS)
             self.popen = subprocess.Popen(
                 [str(agent_dir / "START")], cwd=agent_dir, start_new_session=True,
-                env={**(os.environ if env is None else env), READY_FD: str(write_end)}, pass_fds=(write_end,),
+                env={**(os.environ if env is None else env), NOTIFY_SOCKET: path},
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, encoding="utf-8", errors="backslashreplace")
         except BaseException:
-            os.close(read_end)
+            self._close_notify()
             raise
-        finally:
-            os.close(write_end)
         self.pid = self.popen.pid
         self.said_ready = threading.Event()
         self._group_gone = False
         threading.Thread(target=self._relay, args=(on_line,), daemon=True).start()
-        threading.Thread(target=self._listen, args=(read_end,), daemon=True).start()
+        threading.Thread(target=self._listen, daemon=True).start()
 
     def _relay(self, on_line) -> None:
         with self.popen.stdout as output:
@@ -116,12 +125,28 @@ class AgentProcess:
                 if line.strip():
                     on_line(line.rstrip())
 
-    def _listen(self, read_end) -> None:
-        """Wait for "ready" until every copy of the pipe's other end is closed."""
-        with os.fdopen(read_end, "rb") as signals:
-            for line in iter(lambda: signals.readline(READY_LINE_BYTES), b""):
-                if line.strip() == b"ready":
+    def _listen(self) -> None:
+        """Watch for READY=1 for as long as the agent runs, so later notify messages never fail."""
+        try:
+            while True:
+                try:
+                    message = self._notify.recv(NOTIFY_MESSAGE_BYTES)
+                except socket.timeout:
+                    if not self.running():
+                        return
+                    continue
+                # One message may carry several newline-separated assignments.
+                if b"READY=1" in (line.strip() for line in message.split(b"\n")):
                     self.said_ready.set()
+        except OSError:
+            pass  # Closed by stop().
+        finally:
+            self._close_notify()
+
+    def _close_notify(self) -> None:
+        with self._notify_lock:
+            self._notify.close()
+            shutil.rmtree(self._notify_dir, ignore_errors=True)
 
     def running(self) -> bool:
         return self.popen.poll() is None
@@ -135,6 +160,12 @@ class AgentProcess:
 
     def stop(self, note) -> None:
         """SIGTERM the group, wait up to five seconds, then SIGKILL it."""
+        try:
+            self._stop(note)
+        finally:
+            self._close_notify()
+
+    def _stop(self, note) -> None:
         if not self._group_alive():
             return
         note(f"Stopping pid {self.pid}.")
@@ -269,7 +300,7 @@ class Lifecycle:
         if not self.announced and not self.quiet_noted and uptime >= QUIET_AFTER_SECONDS:
             self.quiet_noted = True
             self.journal.note(f"The agent at {self.active_revision[:12]} has run for {QUIET_AFTER_SECONDS:g} seconds "
-                              f"without saying it is ready on {READY_FD}; it isn't recorded as working until it does.")
+                              f"without sending READY=1 to {NOTIFY_SOCKET}; it isn't recorded as working until it does.")
         if not self.proven and self.announced and uptime >= WORKING_AFTER_SECONDS:
             self.proven = True
             try:

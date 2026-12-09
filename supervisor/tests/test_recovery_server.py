@@ -23,7 +23,6 @@ STATUS = {"running": True, "ready": False, "busy": False, "error": None, "revisi
           "active_revision": "a" * 40, "last_working": None, "changes": [], "diagnostics": ["started"]}
 REMOTE = "93.184.216.34:3001"  # Another device reaching this computer through its public address.
 PAGE_ACCEPT = ("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
-AGENT_PORT = 3000
 
 
 class RecoveryServerTest(unittest.TestCase):
@@ -33,7 +32,7 @@ class RecoveryServerTest(unittest.TestCase):
         journal = Journal(state / "supervisor.log")
         self.recovery = Recovery(Repository(self.root), state, journal)
         self.access = Access(state / "access.json", iterations=1000, journal=journal)
-        self.server = RecoveryServer(self.recovery, lambda: STATUS, self.access, AGENT_PORT)
+        self.server = RecoveryServer(self.recovery, lambda: STATUS, self.access)
         self.port = self.server.start(0, host="127.0.0.1")
         self.addCleanup(self.server.close)
         self.host = f"127.0.0.1:{self.port}"
@@ -98,10 +97,10 @@ class Pages(RecoveryServerTest):
                 self.assertEqual(headers["Cache-Control"], "no-store")
                 self.assertTrue(body)
 
-    def test_recovery_status_says_where_veyra_is_expected(self):
+    def test_recovery_status_is_the_lifecycles_view_only(self):
         cookie = self.set_password()
         state = self.json(self.get("/api/recovery", extra=[cookie]))
-        self.assertEqual(state, {**STATUS, "agent_port": AGENT_PORT})
+        self.assertEqual(state, STATUS)
 
     def test_nothing_else_is_served_or_passed_on(self):
         cookie = self.set_password()
@@ -127,7 +126,7 @@ class Rules(RecoveryServerTest):
 
     def test_posts_need_their_own_origin(self):
         cookie = self.set_password()
-        for origin in ("http://evil.example", f"https://{self.host}", "null", f"http://127.0.0.1:{AGENT_PORT}"):
+        for origin in ("http://evil.example", f"https://{self.host}", "null", "http://127.0.0.1:3000"):  # Another port on the same host is another origin.
             with self.subTest(origin=origin):
                 self.assertEqual(self.post("/api/recovery/action", {"action": "retry"}, origin=origin,
                                            extra=[cookie])[0], 403)
@@ -334,9 +333,13 @@ class PageRules(unittest.TestCase):
         self.assertIn('call("/api/sign-out", {})', self.texts["recovery.js"])
         self.assertIn('window.location.assign("/sign-in")', self.texts["recovery.js"])
 
-    def test_the_recovery_page_only_links_to_veyra(self):
+    def test_the_pages_never_link_to_the_agent(self):
+        for name in ("recovery.html", "sign-in.html"):
+            for target in re.findall(r'(?:href|src)="([^"]+)"', self.texts[name]):
+                self.assertTrue(target.startswith(("/", "data:")) and not target.startswith("//"), (name, target))
         script = self.texts["recovery.js"]
-        self.assertIn("state.agent_port", script)
+        for clue in ("agent_port", "open-veyra", "location.hostname", "location.port"):
+            self.assertNotIn(clue, script)
         self.assertNotIn("location.reload", script, "It no longer stands in for the agent's pages.")
         for path in re.findall(r'call\("([^"]+)"', script):
             self.assertTrue(path.startswith("/api/"), path)

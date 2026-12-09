@@ -2,10 +2,10 @@
 """Run the agent stored in the repository's checked-out Git commit, and keep a way back.
 
 Usage: supervisor/supervisor (no arguments). The supervisor serves only the recovery page, on port
-3001 of every interface unless VEYRA_RECOVERY_PORT says otherwise. It never touches the agent's
-traffic. The agent gets VEYRA_WEB_PORT (3000 unless set; where the owner expects to open Veyra),
-VEYRA_RECOVERY_PORT (to link to recovery) and VEYRA_READY_FD (see lifecycle.py), and serves whatever
-it likes. This file and its modules use only the Python standard library and never import agent code.
+3001 of every interface unless VEYRA_RECOVERY_PORT says otherwise. It knows nothing of the agent's
+internals: it runs agent/START with its own environment, minus its own settings, plus NOTIFY_SOCKET
+(see lifecycle.py). This file and its modules use only the Python standard library and never import
+agent code.
 """
 
 import os
@@ -25,8 +25,8 @@ from recovery import Recovery
 from recovery_server import RecoveryServer
 from repository import Repository
 
-DEFAULT_WEB_PORT = 3000
 DEFAULT_RECOVERY_PORT = 3001
+OWN_SETTINGS = ("VEYRA_RECOVERY_PORT",)  # The supervisor's; the agent doesn't get them.
 
 
 class Shutdown:
@@ -56,10 +56,7 @@ def main() -> int:
     root = HERE.parent
     state_dir = root / "state" / "supervisor"
     try:
-        web_port = port_setting("VEYRA_WEB_PORT", DEFAULT_WEB_PORT)
         recovery_port = port_setting("VEYRA_RECOVERY_PORT", DEFAULT_RECOVERY_PORT)
-        if web_port == recovery_port:
-            raise SupervisorError("VEYRA_WEB_PORT and VEYRA_RECOVERY_PORT must differ")
         lock = acquire_lock(state_dir)
     except SupervisorError as exc:
         print(f"Veyra couldn't start: {exc}", file=sys.stderr)
@@ -69,10 +66,10 @@ def main() -> int:
     try:
         repo = Repository(root)
         recovery = Recovery(repo, state_dir, journal)
-        agent_env = {**os.environ, "VEYRA_WEB_PORT": str(web_port), "VEYRA_RECOVERY_PORT": str(recovery_port)}
+        agent_env = {name: value for name, value in os.environ.items() if name not in OWN_SETTINGS}
         lifecycle = Lifecycle(repo, journal, recovery, agent_env)
         access = Access(state_dir / "access.json", journal=journal)
-        server = RecoveryServer(recovery, lifecycle.status, access, web_port)
+        server = RecoveryServer(recovery, lifecycle.status, access)
         try:
             server.start(recovery_port)
         except OSError as exc:
@@ -80,8 +77,7 @@ def main() -> int:
             journal.fail(message)
             print(message, file=sys.stderr)
             return 1
-        print(f"Veyra opens at http://localhost:{web_port} once it has started; "
-              f"recovery is at http://localhost:{recovery_port}", flush=True)
+        print(f"Recovery is at http://localhost:{recovery_port}", flush=True)
         journal.note(f"Supervisor started (pid {os.getpid()}).")
         try:
             lifecycle.run(shutdown)

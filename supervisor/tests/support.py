@@ -6,6 +6,7 @@ Git runs with no global or system configuration, so the owner's settings
 
 import os
 from pathlib import Path
+import shlex
 import shutil
 import socket
 import subprocess
@@ -26,8 +27,11 @@ os.environ.update({
     "GIT_COMMITTER_EMAIL": "test@veyra.test",
 })
 
+# A shell line that says ready the way any service tells systemd: READY=1 on $NOTIFY_SOCKET.
+SAY_READY = (shlex.quote(sys.executable) + " -c 'import os, socket; s = socket.socket(socket.AF_UNIX, "
+             "socket.SOCK_DGRAM); s.connect(os.environ[\"NOTIFY_SOCKET\"]); s.send(b\"READY=1\")'\n")
 LONG_RUNNING_START = "#!/bin/sh\nexec sleep 120\n"  # Runs, but never says it is ready.
-READY_START = '#!/bin/sh\necho ready > "/dev/fd/$VEYRA_READY_FD"\nexec sleep 120\n'
+READY_START = "#!/bin/sh\n" + SAY_READY + "exec sleep 120\n"
 
 
 def git(root, *args) -> str:

@@ -5,8 +5,8 @@ touches the agent's traffic: the agent serves whatever it likes, wherever it lik
 only offers the ways back (retry startup, discard uncommitted agent changes, restore the last working
 version). It works the same whether the agent runs, starts, fails or is gone.
 
-Every browser signs in on ``/sign-in`` with the recovery password (``access.py``), which is separate
-from any password the agent has, and then carries a session cookie. Without one, the page redirects
+Every browser signs in on ``/sign-in`` with the recovery password (``access.py``), the supervisor's
+own, and then carries a session cookie. Without one, the page redirects
 to ``/sign-in`` and API calls get 401. Until a password exists, ``/sign-in`` asks the first visitor
 to set it.
 
@@ -48,13 +48,12 @@ SECURITY_HEADERS = {
 
 
 class RecoveryServer:
-    """``status`` is the lifecycle's view; ``agent_port`` is only where the page links to Veyra."""
+    """``status`` is the lifecycle's view."""
 
-    def __init__(self, recovery, status, access, agent_port):
+    def __init__(self, recovery, status, access):
         self.recovery = recovery
         self.status = status
         self.access = access
-        self.agent_port = agent_port
         self.httpd = None
 
     def start(self, port: int, host: str = "0.0.0.0") -> int:
@@ -156,7 +155,7 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/api/access":
                 return self.send_json(200, {"signed_in": self.signed_in(), **owner.access.state()})
             if path == "/api/recovery":
-                return self.send_json(200, {**owner.status(), "agent_port": owner.agent_port})
+                return self.send_json(200, owner.status())
             raise _Refusal(404, "Page not found.")
         if path == "/api/sign-in":
             session = owner.access.sign_in(self.read_json().get("password"))

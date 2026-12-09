@@ -94,29 +94,20 @@ a short rust line under it.
   "Google Search suggestions". Google's terms require the row; keep it plain and keep each chip a link
   to that search.
 
-## Access and recovery
+## Access
 
-Veyra's sign-in page is `web/sign-in.html`, styled from `chat.css`. The supervisor serves recovery and
-its own sign-in page on port 3001 from `supervisor/page/`, with the same tokens and system font stacks,
-because they must work when the agent can't start. Both sign-in pages share one layout.
+Veyra's sign-in page is `web/sign-in.html`, styled from `chat.css`.
 
-- **Sign-in** is one narrow paper panel on fog: the display title ("Sign in to Veyra", or "Sign in to
-  recovery" on the supervisor's), one serif line saying where the password comes from, then a password
-  field with an evergreen "Sign in" button beside it (stacked on phones). Problems appear under the row
-  in rust and say what happens next ("After 2 more wrong tries, sign-in locks for 5 minutes"). When no
-  password is set, the same panel becomes "Set Veyra's password" (or "Set the recovery password"): a
-  serif line saying every browser will sign in with it and that it should be set now, two stacked
-  password fields and an evergreen "Set password" button. The note under the panel says how long the
-  browser stays signed in.
-- **Recovery** has the top bar's text links, Open Veyra (to port 3000 of the same computer) and
-  Recovery, with the current page underlined in evergreen. Sign out sits at the far right after the
-  agent's status, as quiet as the links; it ends only recovery's session. Below 360px the logo mark
-  alone stands for Veyra, so the bar stays on one line. The page says its password is separate from
-  Veyra's.
+- **Sign-in** is one narrow paper panel on fog: the display title "Sign in to Veyra", one serif line
+  saying where the password comes from, then a password field with an evergreen "Sign in" button
+  beside it (stacked on phones). Problems appear under the row in rust and say what happens next
+  ("After 2 more wrong tries, sign-in locks for 5 minutes"). When no password is set, the same panel
+  becomes "Set Veyra's password": a serif line saying every browser will sign in with it and that it
+  should be set now, two stacked password fields and an evergreen "Set password" button. The note
+  under the panel says how long the browser stays signed in.
 - **Settings → Keys and access** lists Change password (its moss line says every browser signs in with
-  it, or how long sign-in stays locked), Sign out, and Recovery as a link to the recovery port, styled
-  like the rows around it; its moss line says it asks for the recovery password. Every browser sees the
-  same rows.
+  it, or how long sign-in stays locked) and Sign out, styled like the rows around it. Every browser
+  sees the same rows.
 
 Motion: the only unprompted animation is a new version band unfolding once when it arrives. Panels
 may animate when the owner opens them. Everything respects `prefers-reduced-motion`.

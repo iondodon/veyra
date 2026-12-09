@@ -1,16 +1,19 @@
 import http.client
 import json
+import os
 import re
+import socket
 from pathlib import Path
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from access import Access
-from app import App
+from app import App, say_ready
 import cancellation
 from conversation import STOPPED
 from providers import CommandResult, Reply
@@ -255,7 +258,7 @@ class SignIn(WebTest):
                      f"127.0.0.1:{self.web.port + 1}"):
             with self.subTest(host=host):
                 self.assertEqual(self.request("GET", "/api/version", host=host)[0], 403)
-        for origin in ("http://evil.example", f"https://{self.host}", "null", "http://127.0.0.1:3001"):
+        for origin in ("http://evil.example", f"https://{self.host}", "null", "http://127.0.0.1:3999"):
             with self.subTest(origin=origin):
                 self.assertEqual(self.request("POST", "/api/messages", {"text": "hi"},
                                               headers={"Origin": origin})[0], 403)
@@ -305,9 +308,9 @@ class SignIn(WebTest):
         self.assertEqual(self.request("POST", "/api/sign-in", {"password": "wrong"}, signed_in=False)[0], 403)
         self.assertEqual(self.request("POST", "/api/sign-in", {"password": "brand new pass"}, signed_in=False)[0], 200)
 
-    def test_recovery_cookies_are_not_sessions(self):
+    def test_other_cookies_are_not_sessions(self):
         self.assertEqual(self.request("GET", "/api/keys", signed_in=False,
-                                      headers={"Cookie": f"veyra_recovery={self.session}"})[0], 401)
+                                      headers={"Cookie": f"another_session={self.session}"})[0], 401)
 
 
 class Clients(WebTest):
@@ -337,17 +340,8 @@ class Clients(WebTest):
         self.assertEqual(self.request("POST", "/api/messages", big, signed_in=False)[0], 401)
         self.assertEqual(self.say("Still here")[0], 202)
 
-    def test_status_says_where_recovery_is(self):
-        self.assertIsNone(self.events()["status"]["recovery_port"])
-        self.stop()
-        self.app = App(self.root, env={"VEYRA_RECOVERY_PORT": "3001"}, open_browser=lambda url: True,
-                       run_command=self.run_command)
-        self.worker = threading.Thread(target=self.app.run, daemon=True)
-        self.worker.start()
-        self.web = WebServer(self.app, self.access, 0, host="127.0.0.1")
-        self.host = f"127.0.0.1:{self.web.port}"
-        wait_for(lambda: self.app.ready)
-        self.assertEqual(self.events()["status"]["recovery_port"], 3001)
+    def test_status_names_no_other_address(self):
+        self.assertFalse([name for name in self.events()["status"] if name.endswith("_port")])
 
     def test_host_browser_sign_in_links_reach_every_browser(self):
         self.say("Use my ChatGPT subscription.")
@@ -492,11 +486,11 @@ class Pages(unittest.TestCase):
         self.assertIsNone(re.search(r"\sstyle=|\son[a-z]+=", html))
         self.assertNotIn("/supervisor/", html + script)
 
-    def test_password_settings_talk_to_veyra_and_recovery_is_on_its_own_port(self):
+    def test_password_settings_talk_to_veyra_only(self):
         web = Path(__file__).resolve().parents[1] / "web"
         html, script = (web / "chat.html").read_text(), (web / "chat.js").read_text()
-        self.assertIn('id="recovery-link"', html)
-        self.assertIn("status.recovery_port", script)
+        self.assertNotIn("recovery", (html + script).lower())
+        self.assertNotIn("location.hostname", script, "Veyra links only to its own address.")
         self.assertIn('fetch("/api/" + path', script)
         self.assertNotIn("/supervisor/", html + script)
         self.assertNotIn("Authorization", script)
@@ -523,6 +517,37 @@ class Pages(unittest.TestCase):
             self.assertTrue((web / "fonts" / name).is_file(), name)
         self.assertTrue((web / "fonts/OFL-Noto.txt").is_file())
         self.assertNotIn("googleapis", css)
+
+
+class Ready(unittest.TestCase):
+    """Veyra says it is ready the way any service tells systemd: READY=1 on NOTIFY_SOCKET."""
+
+    def listen(self, address):
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self.addCleanup(listener.close)
+        listener.bind(address)
+        listener.settimeout(5)
+        return listener
+
+    def test_ready_goes_to_the_notify_socket(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = os.path.join(folder.name, "notify")
+        listener = self.listen(path)
+        say_ready(path)
+        self.assertEqual(listener.recv(64), b"READY=1")
+
+    def test_abstract_sockets_start_with_an_at_sign(self):
+        name = f"veyra-test-{os.getpid()}-{threading.get_ident()}"
+        listener = self.listen("\0" + name)
+        say_ready("@" + name)
+        self.assertEqual(listener.recv(64), b"READY=1")
+
+    def test_no_socket_means_nothing_to_tell(self):
+        say_ready("")  # Run by hand: nothing listens, and that is fine.
+        with mock.patch("sys.stderr") as errors:
+            say_ready("/nonexistent/notify")
+        self.assertIn("NOTIFY_SOCKET", "".join(call.args[0] for call in errors.write.call_args_list))
 
 
 if __name__ == "__main__":

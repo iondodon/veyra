@@ -16,23 +16,25 @@ The Claude and Gemini subscriptions run official clients that Veyra downloads it
 
 ## The contract between them
 
-The supervisor knows only this much about the agent:
+The supervisor knows only this much about the agent, and the agent nothing about the supervisor:
 
 1. `agent/` is a real directory, tracked by Git, with no uncommitted changes.
 2. `agent/START` is an executable that the supervisor runs with no arguments, in its own process
    group, with `agent/` as the working directory. Its stdout and stderr are diagnostics, shown on the
    recovery page.
-3. Its environment carries `VEYRA_WEB_PORT` (3000 unless set: where the owner expects Veyra),
-   `VEYRA_RECOVERY_PORT` (where the recovery page is) and `VEYRA_READY_FD`, a pipe on which the agent
-   writes the line `ready` once it serves.
+3. Its environment is the supervisor's own, without the supervisor's `VEYRA_RECOVERY_PORT`, plus
+   `NOTIFY_SOCKET`: a private datagram socket for that run. Once the agent serves, it sends `READY=1`
+   there, the way any service tells systemd (systemd's notify protocol). Other notify messages are
+   ignored.
 4. The agent stops on SIGTERM within five seconds, or its process group is killed.
 
-Everything else is the agent's own: its address, its pages, its sign-in, its protocols. The supervisor
-never reads the agent's traffic, so anything the agent grows into needs nothing from the supervisor.
+Everything else is the agent's own: its address (port 3000 unless its own `VEYRA_WEB_PORT` says
+otherwise), its pages, its sign-in, its protocols. The supervisor never reads the agent's traffic, and
+neither links to the other, so anything the agent grows into needs nothing from the supervisor.
 
 A new commit is a new version: the supervisor stops the running agent and starts the new one. A
-version that says `ready` and keeps running for ten seconds is recorded as the last working version,
-which the recovery page can restore. A version that never says `ready` keeps running but is never
+version that says `READY=1` and keeps running for ten seconds is recorded as the last working
+version, which the recovery page can restore. A version that never says it keeps running but is never
 recorded as working; after a minute the supervisor notes that in its log. The supervisor doesn't go
 back to an older version on its own: the owner decides that on the recovery page.
 
@@ -41,7 +43,7 @@ back to an older version on its own: the owner decides that on the recovery page
 | File | Job |
 |---|---|
 | `supervisor` | Entry point: the single-instance lock, the recovery server, then the main loop. |
-| `lifecycle.py` | Validates each new commit, starts and stops `agent/START`, listens for `ready`, restarts it after a crash. |
+| `lifecycle.py` | Validates each new commit, starts and stops `agent/START`, listens for `READY=1`, restarts it after a crash. |
 | `repository.py` | Read-only Git questions: the checked-out commit and changes under `agent/`. |
 | `recovery.py` | Retry, discard and restore, each confirmed through a short-lived preview. |
 | `recovery_server.py` | Port 3001: host and origin checks, recovery's sign-in, and the recovery page and its API. Nothing else. |
@@ -157,7 +159,7 @@ Port 3001 (`VEYRA_RECOVERY_PORT` changes it); it serves nothing but these and th
 | Route | Purpose |
 |---|---|
 | `GET /` | The recovery page. |
-| `GET /api/recovery` | The supervisor's status: `running`, `ready`, `busy`, `error`, the revisions, uncommitted changes, recent diagnostics and `agent_port`. |
+| `GET /api/recovery` | The supervisor's status: `running`, `ready`, `busy`, `error`, the revisions, uncommitted changes and recent diagnostics. |
 | `POST /api/recovery/preview` and `/action` | Retry, discard and restore, each confirmed through a short-lived preview. |
 
 ## Web API
@@ -168,7 +170,7 @@ files it needs, `/api/version`, `/updates.js` and `/_health` answer.
 | Route | Purpose |
 |---|---|
 | `GET /` and assets | The chat page. Every HTML response gets the update monitor injected. |
-| `GET /api/events?after=N` | Chat events after id `N` in this session, plus status (`recovery_port` says where recovery is). |
+| `GET /api/events?after=N` | Chat events after id `N` in this session, plus status. |
 | `GET /api/version` | `{ready, ui_version}` for the update monitor. |
 | `GET /_health` | `{ready, busy}`. |
 | `GET /api/keys` | Which API keys are saved. |

@@ -42,8 +42,8 @@ function show(state) {
   document.title = first ? "Set the recovery password" : "Sign in to Veyra recovery";
   $("title").textContent = first ? "Set the recovery password" : "Sign in to recovery";
   $("description").textContent = first ?
-    "Recovery restarts Veyra or takes it back to a working version, even when Veyra can’t start. Its password " +
-    "is separate from Veyra’s own. Set it now: until then, anyone who can open this address could set it instead." :
+    "Recovery restarts the agent or takes it back to a working version, even when the agent can’t start. It has " +
+    "its own password. Set it now: until then, anyone who can open this address could set it instead." :
     "Enter the recovery password to use this page in this browser.";
   $("setup").hidden = !first;
   $("sign-in").hidden = first;

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Veyra's agent: its own web app and sign-in, and the conversation behind them.
 
-The supervisor starts this with VEYRA_WEB_PORT (where to serve), VEYRA_RECOVERY_PORT (where its
-recovery page is) and VEYRA_READY_FD (where to say "ready" once Veyra serves), and stops it with
-SIGTERM. One worker thread handles chat messages in order. The web server only records messages,
-queues them, reads the chat log and status, and can stop the message being handled.
+It serves on VEYRA_WEB_PORT (3000 unless set). Once it serves, it says READY=1 on NOTIFY_SOCKET,
+the way any service tells systemd, and SIGTERM stops it. One worker thread handles chat messages in
+order. The web server only records messages, queues them, reads the chat log and status, and can
+stop the message being handled.
 """
 
 import json
@@ -14,6 +14,7 @@ import queue
 import re
 import secrets
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -61,8 +62,6 @@ class App:
         self.vault = Vault(state / "secrets", env=env)
         self.commit = running_commit(root)
         self.notes = load_notes(root / "agent/release_notes.json")
-        recovery_port = env.get("VEYRA_RECOVERY_PORT", "")
-        self.recovery_port = int(recovery_port) if recovery_port.isdigit() else None
         # Every start is a new session: open pages reload, and earlier chat stays saved but hidden.
         self.session_id = secrets.token_hex(12)
         self.session_start = self.store.last_event_id()
@@ -131,8 +130,7 @@ class App:
         return {"ready": self.ready, "busy": self.busy, "working_seconds": working,
                 "stopping": bool(job and job.cancelled),
                 "approval_id": approval_id, "service": service,
-                "session_id": self.session_id, "ui_version": self.session_id, "commit": self.commit,
-                "recovery_port": self.recovery_port}
+                "session_id": self.session_id, "ui_version": self.session_id, "commit": self.commit}
 
     def events(self, after):
         start = max(after, self.session_start)
@@ -261,15 +259,18 @@ def web_port():
     return int(value)
 
 
-def say_ready(descriptor):
-    """Tell the supervisor this version serves: write "ready" to the pipe it gave us, then close it."""
-    if not descriptor.isdigit():
+def say_ready(address):
+    """Send READY=1 to the notify socket, if there is one (systemd's notify protocol)."""
+    if not address:
         return
+    if address.startswith("@"):
+        address = "\0" + address[1:]  # An abstract socket.
     try:
-        os.write(int(descriptor), b"ready\n")
-        os.close(int(descriptor))
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as notify:
+            notify.connect(address)
+            notify.send(b"READY=1")
     except OSError as error:
-        print(f"Couldn't tell the supervisor Veyra is ready: {error}", file=sys.stderr, flush=True)
+        print(f"Couldn't say Veyra is ready on NOTIFY_SOCKET: {error}", file=sys.stderr, flush=True)
 
 
 def main(argv):
@@ -277,8 +278,8 @@ def main(argv):
         return self_test()
     from access import Access
     from server import WebServer
-    # Only this process may answer on the pipe; nothing Veyra runs inherits it or its name.
-    ready = os.environ.pop("VEYRA_READY_FD", "")
+    # Only this process says it is ready; nothing Veyra runs inherits the socket's name.
+    ready = os.environ.pop("NOTIFY_SOCKET", "")
     port = web_port()
     app = App()
     access = Access(ROOT / "state/secrets/sign-in.json", note=lambda message: print(message, flush=True))
@@ -287,7 +288,7 @@ def main(argv):
     except OSError as error:
         print(f"Veyra couldn't listen on port {port}: {error}", file=sys.stderr, flush=True)
         return 1
-    # The supervisor stops each version with SIGTERM: leave through `finally`, closing the port.
+    # SIGTERM stops this version: leave through `finally`, closing the port.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     print(f"Open Veyra at http://localhost:{web.port}", flush=True)
     say_ready(ready)

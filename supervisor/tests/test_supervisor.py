@@ -10,20 +10,20 @@ import sys
 import tempfile
 import unittest
 
-from support import commit_all, free_port, git, make_repository, process_exists, wait_until, write
+from support import SAY_READY, commit_all, free_port, git, make_repository, process_exists, wait_until, write
 
 from lifecycle import acquire_lock
 
 OPAQUE_START = ('#!/bin/sh\n[ "$#" = 0 ] || exit 99\necho "$$" > "$VEYRA_TEST_PID_FILE"\n'
-                'echo opaque-process\necho "ports=$VEYRA_WEB_PORT,$VEYRA_RECOVERY_PORT"\n'
-                'echo ready > "/dev/fd/$VEYRA_READY_FD"\nexec sleep 120\n')
+                'echo opaque-process\necho "env=${VEYRA_WEB_PORT-unset},${VEYRA_RECOVERY_PORT-unset}"\n'
+                + SAY_READY + 'exec sleep 120\n')
 
 
 class SupervisorProcessTests(unittest.TestCase):
     def setUp(self):
         self.root = make_repository(self, OPAQUE_START, with_supervisor=True)
-        self.port = free_port()  # Recovery's; nothing listens on the agent's.
-        self.web_port = free_port()
+        self.port = free_port()  # Recovery's.
+        self.web_port = free_port()  # Only to see that the agent's own settings pass through untouched.
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.pid_file = Path(scratch.name) / "agent.pid"
@@ -95,9 +95,9 @@ class SupervisorProcessTests(unittest.TestCase):
 
         state = self.wait_for(lambda s: s["ready"] and s["last_working"] == first)
         self.assertIn("opaque-process", state["diagnostics"])
-        self.assertIn(f"ports={self.web_port},{self.port}", state["diagnostics"])
+        self.assertIn(f"env={self.web_port},unset", state["diagnostics"])
         self.assertTrue(state["running"])
-        self.assertEqual(state["agent_port"], self.web_port)
+        self.assertNotIn("agent_port", state)
         self.assertFalse((self.root / "state/run").exists(), "No socket: the agent's traffic isn't the supervisor's.")
         log = self.root / "state/supervisor/supervisor.log"
         self.assertEqual(log.stat().st_mode & 0o777, 0o600)
@@ -130,12 +130,11 @@ class SupervisorProcessTests(unittest.TestCase):
         out, err = supervisor.communicate(timeout=10)
         self.assertEqual(supervisor.returncode, 0)
         self.assertEqual(err, b"")
-        self.assertIn(f"recovery is at http://localhost:{self.port}".encode(), out)
-        self.assertIn(f"Veyra opens at http://localhost:{self.web_port}".encode(), out)
+        self.assertIn(f"Recovery is at http://localhost:{self.port}".encode(), out)
+        self.assertNotIn(str(self.web_port).encode(), out)
 
-    def test_the_ports_must_be_numbers_and_differ(self):
-        for env in ({"VEYRA_RECOVERY_PORT": "nope"}, {"VEYRA_WEB_PORT": "70000"},
-                    {"VEYRA_WEB_PORT": "4000", "VEYRA_RECOVERY_PORT": "4000"}):
+    def test_the_recovery_port_must_be_a_port_number(self):
+        for env in ({"VEYRA_RECOVERY_PORT": "nope"}, {"VEYRA_RECOVERY_PORT": "70000"}):
             with self.subTest(env=env):
                 process = subprocess.run([sys.executable, str(self.root / "supervisor/supervisor")],
                                          capture_output=True, timeout=10, env={**os.environ, **env})

@@ -1,10 +1,9 @@
 """Who may use recovery: one password, a signed cookie, and a soft lock.
 
-The recovery password is the supervisor's own, separate from any password the agent has. Every
-browser signs in the same way, the computer running Veyra included, and then carries a signed session
-cookie for 30 days. There is no default password: the first person to open recovery sets it and is
-signed in. That is the owner's job right after starting Veyra, because until then anyone who can
-reach the address could claim it.
+The recovery password is the supervisor's own. Every browser signs in the same way, the computer
+running Veyra included, and then carries a signed session cookie for 30 days. There is no default
+password: the first person to open recovery sets it and is signed in. That is the owner's job right
+after starting Veyra, because until then anyone who can reach the address could claim it.
 
 Five wrong passwords in a row lock sign-in for five minutes; each later lock doubles, up to an hour.
 Changing the password needs the current one and signs out every other browser. Everything lives in
@@ -22,7 +21,7 @@ import secrets
 import threading
 import time
 
-COOKIE = "veyra_recovery"  # Browsers send cookies to every port of a host: the agent's must differ.
+COOKIE = "veyra_recovery"  # Browsers send cookies to every port of a host, so the name is recovery's own.
 SESSION_SECONDS = 30 * 24 * 3600
 ITERATIONS = 600_000
 SHORTEST, LONGEST = 8, 256

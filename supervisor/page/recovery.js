@@ -1,7 +1,6 @@
 "use strict";
 // Polls the supervisor once a second and offers the three ways back:
 // retry startup, discard uncommitted agent changes, restore the last working version.
-// The agent serves Veyra itself on its own port; this page only links there.
 
 const $ = id => document.getElementById(id);
 const dialog = $("confirmation");
@@ -76,7 +75,7 @@ function describe(state) {
   if (state.ready) {
     return ["Veyra is running", state.error ?
       "The agent restarted after a problem. The details are in the recent output below." :
-      "The agent is running and says it is ready. Open Veyra to keep working."];
+      "The agent is running and says it is ready."];
   }
   if (changed) {
     return ["Veyra couldn’t start", "Agent code has uncommitted changes. Commit them, or discard them here, so Veyra can start."];
@@ -129,7 +128,6 @@ function render(state) {
   $("discard").disabled = locked;
   $("restore").disabled = locked || count > 0 || !state.last_working || state.last_working === state.revision;
   showDiagnostics(state.diagnostics);
-  $("open-veyra").href = `${window.location.protocol}//${window.location.hostname}:${state.agent_port}/`;
 }
 
 function remember(action) {
@@ -247,7 +245,7 @@ $("retry").addEventListener("click", async () => {
   }
 });
 
-// Signing out ends only this browser's recovery session; Veyra's own sign-in is separate.
+// Signing out ends only this browser's recovery session.
 $("sign-out").addEventListener("click", async () => {
   $("sign-out").disabled = true;
   try {

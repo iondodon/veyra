@@ -141,7 +141,7 @@ class AccessTest(unittest.TestCase):
         self.assertTrue(again.signed_in(self.cookie(session)))
         self.refused(429, again.sign_in, "correct horse")
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(COOKIE, "veyra_session", "Recovery's cookie is veyra_recovery; they must differ.")
+        self.assertEqual(COOKIE, "veyra_session")
         self.assertNotIn("correct horse", self.path.read_text())
 
     def test_a_damaged_file_means_no_password_until_one_is_set(self):

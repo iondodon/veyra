@@ -1,6 +1,6 @@
 {
-  "summary": "Veyra and recovery now have separate addresses and separate passwords.",
-  "instructions": "Veyra is still at http://localhost:3000 and now runs its own sign-in there, with the password you just set. Recovery moved to its own address, http://localhost:3001, and keeps the password you had before; Settings links to it. If recovery has no password yet, open it and set one now: until then, anyone who can open that address could set it. Veyra's password lives in state/secrets/sign-in.json and recovery's in state/supervisor/access.json; delete either file to forget that password. The supervisor now only starts, stops and restores versions, so whatever Veyra grows into needs nothing from it. From another device, open port 3000 for Veyra and port 3001 for recovery; a firewall must let both through.",
+  "summary": "Veyra and recovery no longer link to each other.",
+  "instructions": "Veyra is still at http://localhost:3000 and recovery at http://localhost:3001, each with its own password as before; bookmark both, because Settings no longer has a Recovery row and the recovery page no longer has Open Veyra. Nothing else changes: sign-in, chats and saved keys are as they were.",
   "links": [
     {
       "label": "Chat",

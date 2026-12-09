@@ -2,12 +2,13 @@
 
 import os
 from pathlib import Path
+import re
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
 
-from support import LONG_RUNNING_START, git, make_repository, process_exists, wait_until, write
+from support import LONG_RUNNING_START, SAY_READY, git, make_repository, process_exists, wait_until, write
 
 from journal import Journal
 import lifecycle
@@ -129,7 +130,7 @@ class LifecycleTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def make(self, start='#!/bin/sh\necho started\necho ready > "/dev/fd/$VEYRA_READY_FD"\nexec sleep 120\n'):
+    def make(self, start="#!/bin/sh\necho started\n" + SAY_READY + "exec sleep 120\n"):
         self.root = make_repository(self, start)
         state = self.root / "state" / "supervisor"
         self.journal = Journal(state / "supervisor.log")
@@ -165,7 +166,40 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse(life.status()["ready"])
         self.assertIsNone(self.recovery.last_working)
         notes = "\n".join(self.journal.recent(10))
-        self.assertEqual(notes.count("without saying it is ready on VEYRA_READY_FD"), 1)
+        self.assertEqual(notes.count("without sending READY=1 to NOTIFY_SOCKET"), 1)
+
+    def test_ready_may_come_with_other_notify_assignments(self):
+        say = SAY_READY.replace('b"READY=1"', 'b"STATUS=Starting\\nMAINPID=1\\nREADY=1\\n"')
+        life = self.make("#!/bin/sh\n" + say + "exec sleep 120\n")
+        life.step()
+        self.assertTrue(wait_until(lambda: life.status()["ready"]))
+
+    def test_other_notify_messages_are_not_ready(self):
+        say = SAY_READY.replace('b"READY=1"', 'b"STATUS=READY=1\\nREADY=0"')
+        life = self.make("#!/bin/sh\n" + say + "echo said\nexec sleep 120\n")
+        life.step()
+        self.assertTrue(wait_until(lambda: "said" in life.status()["diagnostics"]))
+        time.sleep(0.4)
+        self.assertFalse(life.status()["ready"])
+
+    def test_each_run_gets_a_private_notify_socket_until_it_stops(self):
+        life = self.make('#!/bin/sh\necho "socket=$NOTIFY_SOCKET"\n' + SAY_READY + SAY_READY + "exec sleep 120\n")
+        life.step()
+        self.assertTrue(wait_until(lambda: life.status()["ready"]))
+        found = re.search(r"socket=(\S+)", "\n".join(life.status()["diagnostics"]))
+        socket_path = Path(found.group(1))
+        self.assertEqual(socket_path.parent.stat().st_mode & 0o777, 0o700)
+        self.assertTrue(socket_path.is_socket(), "Still open after ready, for later notify messages.")
+        self.assertNotIn("Error", "\n".join(life.status()["diagnostics"]), "Saying ready twice is harmless.")
+        life.stop_agent()
+        self.assertTrue(wait_until(lambda: not socket_path.parent.exists()))
+
+    def test_the_notify_socket_goes_when_the_agent_exits_on_its_own(self):
+        life = self.make('#!/bin/sh\necho "socket=$NOTIFY_SOCKET"\nsleep 0.3\n')
+        life.step()
+        self.assertTrue(wait_until(lambda: "socket=" in "\n".join(life.status()["diagnostics"])))
+        found = re.search(r"socket=(\S+)", "\n".join(life.status()["diagnostics"]))
+        self.assertTrue(wait_until(lambda: not Path(found.group(1)).parent.exists()))
 
     def test_new_head_stops_the_old_agent_and_starts_the_new_one(self):
         life = self.make()
