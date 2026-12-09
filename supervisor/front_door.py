@@ -43,13 +43,15 @@ ASSETS = {
 OPEN = {"/sign-in", "/supervisor/style.css", "/supervisor/sign-in.js", "/supervisor/api/access",
         "/supervisor/api/sign-in"}
 MAX_BODY_BYTES = 100_000          # The front door's own JSON.
-MAX_FORWARDED_BYTES = 32 << 20    # Requests passed to the agent, which sets its own limits too.
+MAX_FORWARDED_BYTES = 1 << 30     # Bodies streamed to the agent, which sets its own limits too.
+CHUNK_BYTES = 64 << 10
+DRAIN_BYTES = 16 << 20            # After an early refusal, read this much more so the answer arrives cleanly.
 AGENT_TIMEOUT_SECONDS = 30
 PROBE_TIMEOUT_SECONDS = 1
 CLIENT_HEADER = "X-Veyra-Client"
 # Request headers the agent may see. Cookies and credentials stay at the front door.
 FORWARDED_REQUEST_HEADERS = ("Content-Type", "Accept", "Accept-Language", "User-Agent",
-                             "If-None-Match", "If-Modified-Since")
+                             "If-None-Match", "If-Modified-Since", "Range", "If-Range")
 NOT_RETURNED = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade",
                 "proxy-authenticate", "proxy-authorization", "server", "date"}
 SAFE_NEXT = re.compile(r"/(?!/)[A-Za-z0-9/_.\-]*")
@@ -170,6 +172,9 @@ class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.handle_request()
 
+    def do_HEAD(self):
+        self.handle_request()
+
     def do_POST(self):
         self.handle_request()
 
@@ -186,6 +191,8 @@ class _Handler(BaseHTTPRequestHandler):
                     return self.redirect("/sign-in" + (f"?next={path}" if path != "/" and SAFE_NEXT.fullmatch(path) else ""))
                 raise _Refusal(401, "Sign in to keep using Veyra.")
             if path in PAGES or path in ASSETS or path.startswith("/supervisor/"):
+                if self.command == "HEAD":
+                    raise _Refusal(405, "Use GET.")
                 return self.serve_own(path, local)
             return self.forward(path, local)
         except _Refusal as refusal:
@@ -240,7 +247,8 @@ class _Handler(BaseHTTPRequestHandler):
     # Passing requests to the agent ----------------------------------------------------------
 
     def forward(self, path, local):
-        body = None
+        """Pass the request to the agent's socket, streaming the body both ways."""
+        length = 0
         if self.command == "POST":
             if self.headers.get("Transfer-Encoding"):
                 raise _Refusal(400, "Send the request with a Content-Length.")
@@ -250,19 +258,43 @@ class _Handler(BaseHTTPRequestHandler):
                 raise _Refusal(400, "Send the request with a Content-Length.") from None
             if not 0 <= length <= MAX_FORWARDED_BYTES:
                 raise _Refusal(413, "The request is too large.")
-            body = self.rfile.read(length)
-        headers = {name: self.headers[name] for name in FORWARDED_REQUEST_HEADERS if self.headers.get(name)}
-        headers[CLIENT_HEADER] = "local" if local else "remote"
+        query = urlsplit(self.path).query
         connection = AgentConnection(self.server.owner.agent_socket, AGENT_TIMEOUT_SECONDS)
         try:
             try:
-                query = urlsplit(self.path).query
-                connection.request(self.command, path + (f"?{query}" if query else ""), body=body, headers=headers)
-                response = connection.getresponse()
-            except (OSError, http.client.HTTPException):
+                connection.connect()
+            except OSError:
                 if self.wants_page(path):
                     return self.send_file("recovery.html", "text/html; charset=utf-8", status=503)
                 raise _Refusal(503, "Veyra isn't answering right now. It may be restarting.") from None
+            connection.putrequest(self.command, path + (f"?{query}" if query else ""), skip_accept_encoding=True)
+            for name in FORWARDED_REQUEST_HEADERS:
+                if self.headers.get(name):
+                    connection.putheader(name, self.headers[name])
+            if self.command == "POST":
+                connection.putheader("Content-Length", str(length))
+            connection.putheader(CLIENT_HEADER, "local" if local else "remote")
+            connection.endheaders()
+            remaining = length
+            while remaining > 0:
+                chunk = self.rfile.read(min(CHUNK_BYTES, remaining))
+                if not chunk:
+                    self.close_connection = True
+                    return  # The device stopped sending; nobody is left to answer.
+                remaining -= len(chunk)
+                try:
+                    connection.send(chunk)
+                except OSError:
+                    # The agent answered before reading everything (a refusal); that answer stands.
+                    # Read a little more of the device's body, so closing doesn't reset the answer away.
+                    self.close_connection = True
+                    while 0 < remaining <= DRAIN_BYTES and (chunk := self.rfile.read(min(CHUNK_BYTES, remaining))):
+                        remaining -= len(chunk)
+                    break
+            try:
+                response = connection.getresponse()
+            except (OSError, http.client.HTTPException):
+                raise _Refusal(502, "Veyra stopped answering this request. Try again.") from None
             self.send_response(response.status)
             for name, value in response.getheaders():
                 if name.lower() in NOT_RETURNED or (name.lower() == "set-cookie" and value.startswith(COOKIE + "=")):
@@ -270,7 +302,7 @@ class _Handler(BaseHTTPRequestHandler):
                 self.send_header(name, value)
             self.end_headers()
             try:
-                while chunk := response.read(65536):
+                while chunk := response.read(CHUNK_BYTES):
                     self.wfile.write(chunk)
             except (OSError, http.client.HTTPException):
                 self.close_connection = True
@@ -325,4 +357,5 @@ class _Handler(BaseHTTPRequestHandler):
             age = SESSION_SECONDS if session else 0
             self.send_header("Set-Cookie", f"{COOKIE}={session}; Max-Age={age}; Path=/; HttpOnly; SameSite=Strict")
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)

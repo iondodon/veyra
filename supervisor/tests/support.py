@@ -94,7 +94,7 @@ def process_exists(pid: int) -> bool:
 class FakeAgent:
     """An agent stand-in on a Unix socket: answers every request with what it received."""
 
-    def __init__(self, path, set_cookie=None):
+    def __init__(self, path, set_cookie=None, refuse_early=False):
         import http.server
         import json
         import socketserver
@@ -108,8 +108,16 @@ class FakeAgent:
 
             def answer(self):
                 length = int(self.headers.get("Content-Length", "0"))
+                if refuse_early and self.command == "POST":
+                    received.append({"method": self.command, "path": self.path, "refused": True})
+                    self.send_response(413)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    self.close_connection = True
+                    return
+                data = self.rfile.read(length)
                 request = {"method": self.command, "path": self.path, "headers": dict(self.headers.items()),
-                           "body": self.rfile.read(length).decode()}
+                           "length": len(data), "body": data.decode("latin-1") if length < 10000 else None}
                 received.append(request)
                 body = json.dumps(request).encode()
                 self.send_response(201)
@@ -119,9 +127,10 @@ class FakeAgent:
                 if set_cookie:
                     self.send_header("Set-Cookie", set_cookie)
                 self.end_headers()
-                self.wfile.write(body)
+                if self.command != "HEAD":
+                    self.wfile.write(body)
 
-            do_GET = do_POST = answer
+            do_GET = do_POST = do_HEAD = answer
 
         class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             daemon_threads = True

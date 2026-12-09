@@ -180,6 +180,7 @@ class Forwarding(FrontDoorTest):
         seen = json.loads(body)
         self.assertEqual(seen["headers"]["X-Veyra-Client"], "remote")
         self.assertEqual(json.loads(seen["body"]), {"text": "hello"})
+        self.assertEqual(seen["headers"]["Content-Length"], str(len(json.dumps({"text": "hello"}))))
         self.assertEqual(len(agent.received), 1)
 
     def sign_in_remote(self):
@@ -197,9 +198,38 @@ class Forwarding(FrontDoorTest):
                                                       ("Transfer-Encoding", "chunked")], b"0\r\n\r\n")
         self.assertEqual(chunked[0], 400)
         huge = self.send("POST", "/api/messages", [("Host", self.local), ("Origin", f"http://{self.local}"),
-                                                   ("Content-Length", str(64 << 20))])
+                                                   ("Content-Length", str(2 << 30))])
         self.assertEqual(huge[0], 413)
         self.assertEqual(agent.received, [])
+
+    def test_head_and_ranges_reach_the_agent(self):
+        agent = self.start_agent()
+        status, headers, body = self.send("HEAD", "/videos/film.mp4", [("Host", self.local), ("Range", "bytes=10-"),
+                                                                       ("If-Range", '"v1"')])
+        self.assertEqual((status, body), (201, b""))
+        self.assertEqual(headers["X-Agent"], "yes")
+        seen = agent.received[-1]
+        self.assertEqual((seen["method"], seen["headers"]["Range"], seen["headers"]["If-Range"]),
+                         ("HEAD", "bytes=10-", '"v1"'))
+        self.assertEqual(self.send("HEAD", "/recovery", [("Host", self.local)])[:3:2], (405, b""))
+
+    def test_large_uploads_stream_through(self):
+        agent = self.start_agent()
+        upload = bytes(range(256)) * (5 << 12)  # 5 MiB
+        status, _, body = self.upload(upload)
+        self.assertEqual(status, 201)
+        self.assertEqual(json.loads(body)["length"], len(upload))
+        self.assertEqual(agent.received[-1]["headers"]["Content-Type"], "application/octet-stream")
+
+    def test_an_early_refusal_from_the_agent_reaches_the_device(self):
+        agent = self.start_agent(refuse_early=True)
+        self.assertEqual(self.upload(b"x" * (8 << 20))[0], 413)
+        self.assertEqual(agent.received[-1]["refused"], True)
+
+    def upload(self, data):
+        return self.send("POST", "/videos/home/?filename=big.bin", [
+            ("Host", self.local), ("Origin", f"http://{self.local}"), ("Content-Type", "application/octet-stream"),
+            ("Content-Length", str(len(data)))], data)
 
     def test_while_the_agent_is_down_pages_show_recovery_and_calls_get_503(self):
         status, headers, body = self.get("/", extra=[PAGE_ACCEPT])
