@@ -1,6 +1,6 @@
 # Recovery pages design
 
-The supervisor serves two pages on its own port (3001 unless `VEYRA_RECOVERY_PORT` says otherwise),
+The supervisor serves two pages on its own port (8398 unless `VEYRA_RECOVERY_PORT` says otherwise),
 from `supervisor/page/`: recovery and its sign-in. The owner opens them when the agent is broken,
 often from a phone, so they are calm, plain and complete on their own. They must work while the
 agent can't start, so they load nothing from outside `supervisor/page/`: no bundled fonts, no

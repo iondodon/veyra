@@ -21,7 +21,7 @@ CSP = ("default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; "
        "base-uri 'none'; form-action 'self'")
 STATUS = {"running": True, "ready": False, "busy": False, "error": None, "revision": "a" * 40,
           "active_revision": "a" * 40, "last_working": None, "changes": [], "diagnostics": ["started"]}
-REMOTE = "93.184.216.34:3001"  # Another device reaching this computer through its public address.
+REMOTE = "93.184.216.34:8398"  # Another device reaching this computer through its public address.
 PAGE_ACCEPT = ("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
 
 
@@ -116,7 +116,7 @@ class Pages(RecoveryServerTest):
 class Rules(RecoveryServerTest):
     def test_host_names_and_other_private_addresses_are_refused(self):
         cookie = self.set_password()
-        for host in ("evil.example:3001", f"evil.example:{self.port}", "10.0.0.5:3001", "localhost",
+        for host in ("evil.example:8398", f"evil.example:{self.port}", "10.0.0.5:8398", "localhost",
                      f"127.0.0.1:{self.port + 1}"):
             with self.subTest(host=host):
                 self.assertEqual(self.get("/", host=host, extra=[cookie])[0], 403)
@@ -126,7 +126,7 @@ class Rules(RecoveryServerTest):
 
     def test_posts_need_their_own_origin(self):
         cookie = self.set_password()
-        for origin in ("http://evil.example", f"https://{self.host}", "null", "http://127.0.0.1:3000"):  # Another port on the same host is another origin.
+        for origin in ("http://evil.example", f"https://{self.host}", "null", "http://127.0.0.1:8397"):  # Another port on the same host is another origin.
             with self.subTest(origin=origin):
                 self.assertEqual(self.post("/api/recovery/action", {"action": "retry"}, origin=origin,
                                            extra=[cookie])[0], 403)

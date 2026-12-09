@@ -2,7 +2,7 @@
 """Run the agent stored in the repository's checked-out Git commit, and keep a way back.
 
 Usage: supervisor/supervisor (no arguments). The supervisor serves only the recovery page, on port
-3001 of every interface unless VEYRA_RECOVERY_PORT says otherwise. It knows nothing of the agent's
+8398 of every interface unless VEYRA_RECOVERY_PORT says otherwise. It knows nothing of the agent's
 internals: it runs agent/START with its own environment, minus its own settings, plus NOTIFY_SOCKET
 (see lifecycle.py). This file and its modules use only the Python standard library and never import
 agent code.
@@ -25,7 +25,7 @@ from recovery import Recovery
 from recovery_server import RecoveryServer
 from repository import Repository
 
-DEFAULT_RECOVERY_PORT = 3001
+DEFAULT_RECOVERY_PORT = 8398
 OWN_SETTINGS = ("VEYRA_RECOVERY_PORT",)  # The supervisor's; the agent doesn't get them.
 
 

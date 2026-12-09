@@ -3,10 +3,10 @@
 Veyra has two programs that live in this repository:
 
 - **The supervisor** (`supervisor/`) manages versions: it runs the agent from the checked-out Git
-  commit, restarts it when `HEAD` changes, and serves the recovery page on its own port, 3001, with its
+  commit, restarts it when `HEAD` changes, and serves the recovery page on its own port, 8398, with its
   own password. It never imports agent code and never touches the agent's traffic, so it stays the
   same whatever shape the agent takes.
-- **The agent** (`agent/`) is Veyra itself: its web app and sign-in on port 3000, the conversation with
+- **The agent** (`agent/`) is Veyra itself: its web app and sign-in on port 8397, the conversation with
   the model, and the connections to the six services. Veyra rewrites this part of itself.
 
 Nothing outside the Python standard library is needed except `PyJWT[crypto]`, which verifies
@@ -28,7 +28,7 @@ The supervisor knows only this much about the agent, and the agent nothing about
    ignored.
 4. The agent stops on SIGTERM within five seconds, or its process group is killed.
 
-Everything else is the agent's own: its address (port 3000 unless its own `VEYRA_WEB_PORT` says
+Everything else is the agent's own: its address (port 8397 unless its own `VEYRA_WEB_PORT` says
 otherwise), its pages, its sign-in, its protocols. The supervisor never reads the agent's traffic, and
 neither links to the other, so anything the agent grows into needs nothing from the supervisor.
 
@@ -46,7 +46,7 @@ back to an older version on its own: the owner decides that on the recovery page
 | `lifecycle.py` | Validates each new commit, starts and stops `agent/START`, listens for `READY=1`, restarts it after a crash. |
 | `repository.py` | Read-only Git questions: the checked-out commit and changes under `agent/`. |
 | `recovery.py` | Retry, discard and restore, each confirmed through a short-lived preview. |
-| `recovery_server.py` | Port 3001: host and origin checks, recovery's sign-in, and the recovery page and its API. Nothing else. |
+| `recovery_server.py` | Port 8398: host and origin checks, recovery's sign-in, and the recovery page and its API. Nothing else. |
 | `access.py` | The recovery password, signed session cookies (`veyra_recovery`) and the soft lock. |
 | `journal.py` | Diagnostics for the page and `supervisor.log`. |
 | `page/` | Recovery's page and its sign-in page. They use no agent files, so they work when the agent can't start. |
@@ -155,7 +155,7 @@ Both serve the same sign-in routes:
 
 ## Recovery API
 
-Port 3001 (`VEYRA_RECOVERY_PORT` changes it); it serves nothing but these and the sign-in routes.
+Port 8398 (`VEYRA_RECOVERY_PORT` changes it); it serves nothing but these and the sign-in routes.
 
 | Route | Purpose |
 |---|---|
@@ -165,7 +165,7 @@ Port 3001 (`VEYRA_RECOVERY_PORT` changes it); it serves nothing but these and th
 
 ## Web API
 
-The agent's routes on port 3000. Without a session only the sign-in routes, the sign-in page and the
+The agent's routes on port 8397. Without a session only the sign-in routes, the sign-in page and the
 files it needs, `/api/version`, `/updates.js` and `/_health` answer.
 
 | Route | Purpose |

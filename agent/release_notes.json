@@ -1,6 +1,6 @@
 {
-  "summary": "ChatGPT sign-in now works from any device.",
-  "instructions": "Choose Continue with ChatGPT and sign in, in any browser. On the computer running Veyra, sign-in finishes on its own. On a phone or another computer the last page won't load: copy its address, paste it into the box under the sign-in link, and choose Finish sign-in. Veyra no longer opens a browser on its computer by itself.",
+  "summary": "Veyra moved to port 8397, and recovery to 8398.",
+  "instructions": "Ports 3000 and 3001 are used by many other programs, so Veyra now serves on 8397 and recovery on 8398. Open http://localhost:8397 on this computer, or http://COMPUTER_IP:8397 on other devices, and update your bookmarks and home-screen icons; recovery is the same address with 8398. If a firewall let 3000 and 3001 through, let 8397 and 8398 through instead. Your passwords haven't changed. VEYRA_WEB_PORT and VEYRA_RECOVERY_PORT still choose other ports.",
   "links": [
     {
       "label": "Chat",

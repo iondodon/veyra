@@ -23,7 +23,7 @@ from support import World, wait_for
 
 
 PAGE_ACCEPT = {"Accept": "text/html,application/xhtml+xml,*/*;q=0.8"}
-REMOTE = "93.184.216.34:3000"  # Another device reaching this computer through its public address.
+REMOTE = "93.184.216.34:8397"  # Another device reaching this computer through its public address.
 
 
 class WebTest(unittest.TestCase):
@@ -254,7 +254,7 @@ class SignIn(WebTest):
         self.assertEqual(self.request("GET", "/api/access")[1]["signed_in"], True)
 
     def test_hosts_that_could_be_rebound_and_foreign_origins_are_refused(self):
-        for host in ("evil.example:3000", f"evil.example:{self.web.port}", "10.0.0.5:3000", "localhost",
+        for host in ("evil.example:8397", f"evil.example:{self.web.port}", "10.0.0.5:8397", "localhost",
                      f"127.0.0.1:{self.web.port + 1}"):
             with self.subTest(host=host):
                 self.assertEqual(self.request("GET", "/api/version", host=host)[0], 403)

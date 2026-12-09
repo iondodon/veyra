@@ -1,6 +1,6 @@
 """Veyra's web server: the chat page, its JSON API and sign-in, on Veyra's own port.
 
-It listens on every interface, on VEYRA_WEB_PORT (3000 unless set).
+It listens on every interface, on VEYRA_WEB_PORT (8397 unless set).
 
 Every browser signs in with Veyra's password (``access.py``), the computer running Veyra included,
 and then carries a session cookie. Without one, pages redirect to ``/sign-in`` and API calls get

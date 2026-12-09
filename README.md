@@ -13,8 +13,8 @@ Requires Python 3 with `venv`.
 
 `agent/START` prepares Python's environment, installing pip first if the system's Python has none.
 
-Open **http://localhost:3000** and set Veyra's password right away, then open
-**http://localhost:3001** and set the recovery password (see [Signing in](#signing-in)).
+Open **http://localhost:8397** and set Veyra's password right away, then open
+**http://localhost:8398** and set the recovery password (see [Signing in](#signing-in)).
 In **Settings**, choose a ChatGPT, Claude or Gemini subscription, or the OpenAI, Anthropic or Gemini
 API. There is no default service and Veyra never switches to API billing on its own. Save API keys
 only in **Settings → API keys**, never in chat.
@@ -47,7 +47,7 @@ Veyra included. There is no default: the first person to open each address sets 
 both right after starting Veyra. Anyone who reaches an address before you could set it instead, so
 don't start Veyra for the first time on a network you share with people you don't trust.
 
-On other devices, open `http://COMPUTER_IP:3000` for Veyra and `http://COMPUTER_IP:3001` for recovery;
+On other devices, open `http://COMPUTER_IP:8397` for Veyra and `http://COMPUTER_IP:8398` for recovery;
 a firewall must let both ports through. A browser stays signed in for 30 days, or until the password
 changes; changing a password signs out every other browser (Veyra's is in **Settings → Change
 password**). Five wrong passwords lock sign-in for five minutes, doubling up to an hour, and the lock
@@ -57,7 +57,7 @@ use an encrypted tunnel such as Tailscale on networks you don't trust, above all
 
 ## Stop and recover
 
-Stop the supervisor with **Ctrl+C**. If a version won't start, open recovery at port 3001; Veyra
+Stop the supervisor with **Ctrl+C**. If a version won't start, open recovery at port 8398; Veyra
 doesn't link to it, so bookmark it. Retry, discard uncommitted changes, or return to the last working
 version. Recovery belongs to the supervisor, so it works even when Veyra itself can't start. The
 supervisor never goes back to an older version on its own.

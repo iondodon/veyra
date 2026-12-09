@@ -1,6 +1,6 @@
 """The supervisor's own address: the recovery page and its sign-in, nothing else.
 
-It listens on every interface, on port 3001 unless VEYRA_RECOVERY_PORT says otherwise. It never
+It listens on every interface, on port 8398 unless VEYRA_RECOVERY_PORT says otherwise. It never
 touches the agent's traffic: the agent serves whatever it likes, wherever it likes, and this page
 only offers the ways back (retry startup, discard uncommitted agent changes, restore the last working
 version). It works the same whether the agent runs, starts, fails or is gone.

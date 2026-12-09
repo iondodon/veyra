@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Veyra's agent: its own web app and sign-in, and the conversation behind them.
 
-It serves on VEYRA_WEB_PORT (3000 unless set). Once it serves, it says READY=1 on NOTIFY_SOCKET,
+It serves on VEYRA_WEB_PORT (8397 unless set). Once it serves, it says READY=1 on NOTIFY_SOCKET,
 the way any service tells systemd, and SIGTERM stops it. One worker thread handles chat messages in
 order. The web server only records messages, queues them, reads the chat log and status, and can
 stop the message being handled.
@@ -35,7 +35,7 @@ AGENT = Path(__file__).resolve().parent
 ROOT = AGENT.parent
 PROMPT = AGENT / "initial_prompt.md"
 MAX_MESSAGE = 20000
-DEFAULT_WEB_PORT = 3000
+DEFAULT_WEB_PORT = 8397
 
 
 def running_commit(root):
