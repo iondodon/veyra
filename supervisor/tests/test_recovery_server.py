@@ -329,6 +329,11 @@ class PageRules(unittest.TestCase):
             self.assertIn(part, html)
         self.assertNotIn("this computer", self.texts["sign-in.js"].lower())
 
+    def test_the_recovery_page_can_sign_out(self):
+        self.assertRegex(self.texts["recovery.html"], r'<button id="sign-out"[^>]*type="button"[^>]*>Sign out</button>')
+        self.assertIn('call("/api/sign-out", {})', self.texts["recovery.js"])
+        self.assertIn('window.location.assign("/sign-in")', self.texts["recovery.js"])
+
     def test_the_recovery_page_only_links_to_veyra(self):
         script = self.texts["recovery.js"]
         self.assertIn("state.agent_port", script)

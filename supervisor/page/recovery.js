@@ -247,4 +247,16 @@ $("retry").addEventListener("click", async () => {
   }
 });
 
+// Signing out ends only this browser's recovery session; Veyra's own sign-in is separate.
+$("sign-out").addEventListener("click", async () => {
+  $("sign-out").disabled = true;
+  try {
+    await call("/api/sign-out", {});
+    window.location.assign("/sign-in");
+  } catch (error) {
+    $("sign-out").disabled = false;
+    setFeedback(error.message, true);
+  }
+});
+
 poll();

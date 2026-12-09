@@ -109,7 +109,9 @@ because they must work when the agent can't start. Both sign-in pages share one 
   password fields and an evergreen "Set password" button. The note under the panel says how long the
   browser stays signed in.
 - **Recovery** has the top bar's text links, Open Veyra (to port 3000 of the same computer) and
-  Recovery, with the current page underlined in evergreen. It says its password is separate from
+  Recovery, with the current page underlined in evergreen. Sign out sits at the far right after the
+  agent's status, as quiet as the links; it ends only recovery's session. Below 360px the logo mark
+  alone stands for Veyra, so the bar stays on one line. The page says its password is separate from
   Veyra's.
 - **Settings → Keys and access** lists Change password (its moss line says every browser signs in with
   it, or how long sign-in stays locked), Sign out, and Recovery as a link to the recovery port, styled
