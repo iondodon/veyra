@@ -13,9 +13,10 @@ Requires Python 3 with `venv`.
 
 `agent/START` prepares Python's environment, installing pip first if the system's Python has none.
 
-Open **http://localhost:3000**. In **Settings**, choose a ChatGPT, Claude or Gemini subscription, or the
-OpenAI, Anthropic or Gemini API. There is no default service and Veyra never switches to API billing on
-its own. Save API keys only in **Settings → API keys** on localhost, never in chat.
+Open **http://localhost:3000** and set Veyra's password right away (see [Signing in](#signing-in)).
+In **Settings**, choose a ChatGPT, Claude or Gemini subscription, or the OpenAI, Anthropic or Gemini
+API. There is no default service and Veyra never switches to API billing on its own. Save API keys
+only in **Settings → API keys**, never in chat.
 
 Claude and Gemini subscriptions sign in from any device: open the link Veyra shows, sign in, and paste
 the code the page gives you into the sign-in code box in the chat. They run through the official

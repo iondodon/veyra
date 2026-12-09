@@ -22,7 +22,7 @@ let cursor = 0;
 let connected = false;
 let historyLoaded = false;  // Entries already there when the page opens never animate.
 let notice = "";
-// Sign-in for other devices belongs to the supervisor's front door, not to this page's server.
+// Signing in belongs to the supervisor's front door, not to this page's server.
 let access = {password_set: true, locked_until: null};
 let polling = Promise.resolve();
 let stopping = false;       // A Stop request is on its way.
@@ -675,7 +675,7 @@ $("#api-form").addEventListener("submit", async event => {
   }
 });
 
-// Access from other devices --------------------------------------------------------------
+// Signing in --------------------------------------------------------------------------------
 // The supervisor keeps the password, the sessions and the soft lock; this page only asks it.
 
 async function supervisor(path, payload) {
