@@ -23,10 +23,6 @@
     <div id="messages" role="log" aria-label="Chat messages" aria-live="polite"></div>
   </main>
   <footer>
-    <aside id="password-reminder" class="password-reminder" aria-label="Password reminder" hidden>
-      <p>Other devices can still sign in with the default login, <strong>veyra / veyra</strong>. Change it to keep Veyra private.</p>
-      <button type="button" data-password-settings>Change password</button>
-    </aside>
     <p id="activity" role="status"></p>
     <form id="composer">
       <label for="message" class="sr-only">Message Veyra</label>
@@ -62,7 +58,11 @@
         <section class="menu-section" aria-labelledby="settings-access">
           <h3 id="settings-access">Keys and access</h3>
           <button type="button" data-api-keys>API keys<small>Save OpenAI, Anthropic or Gemini keys on this computer</small></button>
-          <button type="button" data-password-settings>Change password<small>Used to open Veyra from other devices</small></button>
+          <button id="password-settings" type="button">Password for other devices<small id="password-summary">Checking</small></button>
+          <button id="unlock-sign-in" type="button" hidden>Unlock sign-in<small id="unlock-summary"></small></button>
+          <button id="sign-out" type="button" hidden>Sign out of this device<small>Ask for the password here next time</small></button>
+          <a class="menu-link" href="/recovery">Recovery<small>Restart Veyra or go back to a working version</small></a>
+          <p id="access-problem" class="access-problem" role="alert" hidden></p>
         </section>
         <section class="menu-section" aria-labelledby="settings-session">
           <h3 id="settings-session">Session</h3>
@@ -74,10 +74,12 @@
   </div>
   <dialog id="password-dialog" aria-labelledby="password-title">
     <form id="password-form" class="password-form">
-      <h2 id="password-title">Change password</h2>
-      <p>This is the password for opening Veyra from another device; the username stays <strong>veyra</strong>.</p>
-      <label for="current-password">Current password</label>
-      <input id="current-password" type="password" autocomplete="current-password" maxlength="256" required>
+      <h2 id="password-title">Password for other devices</h2>
+      <p id="password-intro">Other devices sign in with this password to use Veyra. Saving a new one signs out every device.</p>
+      <div id="current-password-field" hidden>
+        <label for="current-password">Current password</label>
+        <input id="current-password" type="password" autocomplete="current-password" maxlength="256">
+      </div>
       <label for="new-password">New password <span>(at least 8 characters)</span></label>
       <input id="new-password" type="password" autocomplete="new-password" minlength="8" maxlength="256" required>
       <label for="confirm-password">Confirm new password</label>

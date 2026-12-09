@@ -7,19 +7,14 @@ change, and ``edit`` holds SQLite's write lock while a caller refreshes a token.
 
 from contextlib import closing, contextmanager
 import copy
-import hashlib
-import hmac
 import json
 import os
 from pathlib import Path
 import re
-import secrets
 import sqlite3
 
 API_KEY_NAMES = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "gemini_api": "GEMINI_API_KEY"}
-DEFAULT_PASSWORD = "veyra"
 HIDDEN = "[API key hidden]"
-PASSWORD_ITERATIONS = 200_000
 KEY_PATTERN = re.compile(r"\bsk-[A-Za-z0-9_-]{8,}|\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])")
 ASSIGNMENT_PATTERN = re.compile(r"\b(?:OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY)\s*[:=]\s*\S+", re.I)
 
@@ -40,9 +35,6 @@ class Vault:
         self.path.chmod(0o600)
         with self.transaction() as db:
             db.execute("CREATE TABLE IF NOT EXISTS secrets (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
-            if db.execute("SELECT 1 FROM secrets WHERE name = 'network_password'").fetchone() is None:
-                db.execute("INSERT INTO secrets VALUES ('network_password', ?)",
-                           (json.dumps(password_record(DEFAULT_PASSWORD, default=True)),))
 
     # Storage -----------------------------------------------------------------------------
 
@@ -127,22 +119,6 @@ class Vault:
             text = text.replace(key, HIDDEN)
         return ASSIGNMENT_PATTERN.sub(HIDDEN, KEY_PATTERN.sub(HIDDEN, text))
 
-    # Network password --------------------------------------------------------------------
-
-    def check_password(self, password):
-        record = self.get("network_password")
-        if not isinstance(password, str) or not isinstance(record, dict):
-            return False
-        digest = hash_password(password, bytes.fromhex(record["salt"]), record["iterations"])
-        return hmac.compare_digest(digest, record["hash"])
-
-    def password_is_default(self):
-        record = self.get("network_password")
-        return isinstance(record, dict) and record.get("default") is True
-
-    def set_password(self, password):
-        self.put("network_password", password_record(password, default=False))
-
 
 def decode(row, default):
     if row is None:
@@ -151,13 +127,3 @@ def decode(row, default):
         return json.loads(row[0])
     except ValueError:
         raise VaultError("A private setting in state/secrets is damaged.") from None
-
-
-def hash_password(password, salt, iterations):
-    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations).hex()
-
-
-def password_record(password, *, default):
-    salt = secrets.token_bytes(16)
-    return {"salt": salt.hex(), "iterations": PASSWORD_ITERATIONS, "default": default,
-            "hash": hash_password(password, salt, PASSWORD_ITERATIONS)}

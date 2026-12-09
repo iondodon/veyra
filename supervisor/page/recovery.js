@@ -1,6 +1,8 @@
 "use strict";
 // Polls the supervisor once a second and offers the three ways back:
 // retry startup, discard uncommitted agent changes, restore the last working version.
+// The front door also shows this page in place of the chat while the agent doesn't answer;
+// there it reloads into the chat as soon as the agent answers again.
 
 const $ = id => document.getElementById(id);
 const dialog = $("confirmation");
@@ -13,6 +15,8 @@ const DONE = {
 let preview = null;
 let submitting = false;
 let requested = null;  // {action, at}: an accepted action whose outcome is not shown yet
+let local = true;      // Opened on the computer running Veyra; other devices confirm with the password.
+const standIn = window.location.pathname !== "/recovery";
 
 const short = revision => revision ? revision.slice(0, 12) : "";
 
@@ -45,7 +49,15 @@ async function call(path, payload) {
     throw new Error(OFFLINE);
   }
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || "The supervisor couldn’t complete this request.");
+  if (response.status === 401) {
+    window.location.assign("/sign-in?next=/recovery");
+    throw new Error("Sign in to keep using Veyra.");
+  }
+  if (!response.ok) {
+    const error = new Error(result.error || "The supervisor couldn’t complete this request.");
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 
@@ -58,13 +70,16 @@ function describe(state) {
     return ["Veyra is running an earlier version",
       "The checked-out version couldn’t start, so the version before it keeps running."];
   }
+  if (state.ready && !state.answering) {
+    return ["Veyra is starting", "The agent is running but doesn’t answer yet. If this lasts, retry startup."];
+  }
   if (state.ready && changed) {
     return ["Veyra is running", "Agent code has uncommitted changes. Veyra can’t restart until they are committed or discarded."];
   }
   if (state.ready) {
     return ["Veyra is running", state.error ?
       "The agent restarted after a problem. The details are in the recent output below." :
-      "The agent process is running. This page can’t tell whether Veyra itself is working."];
+      "The agent is running and answering. Open the chat to keep working."];
   }
   if (changed) {
     return ["Veyra couldn’t start", "Agent code has uncommitted changes. Commit them, or discard them here, so Veyra can start."];
@@ -77,7 +92,8 @@ function describe(state) {
 
 function agentState(state) {
   if (state.busy) return ["waiting", "Restarting"];
-  if (state.ready) return ["running", "Agent running"];
+  if (state.ready && state.answering) return ["running", "Agent running"];
+  if (state.ready) return ["waiting", "Agent starting"];
   if (state.error) return ["failed", "Agent stopped"];
   return ["waiting", "Agent starting"];
 }
@@ -96,6 +112,7 @@ function render(state) {
   const [mood, label] = agentState(state);
   const count = state.changes.length;
   const locked = state.busy || submitting;
+  local = state.local !== false;
 
   setText("title", title);
   setText("description", description);
@@ -106,7 +123,7 @@ function render(state) {
 
   setVersion("last-working", state.last_working, "Not recorded yet");
   setVersion("revision", state.revision, "Unavailable");
-  $("current").dataset.state = state.ready && state.active_revision === state.revision ? "running" :
+  $("current").dataset.state = state.ready && state.answering && state.active_revision === state.revision ? "running" :
     state.error ? "failed" : "waiting";
   $("pending").hidden = count === 0;
   setText("change-summary", count === 1 ? "1 uncommitted agent file" : `${count} uncommitted agent files`);
@@ -115,6 +132,8 @@ function render(state) {
   $("discard").hidden = count === 0;
   $("discard").disabled = locked;
   $("restore").disabled = locked || count > 0 || !state.last_working || state.last_working === state.revision;
+  setText("footnote", local ? "This page works even when Veyra itself can’t start." :
+    "Signed in from another device. Discarding or restoring code asks for your password.");
   showDiagnostics(state.diagnostics);
 }
 
@@ -125,7 +144,11 @@ function remember(action) {
 async function poll() {
   const askedAt = Date.now();
   try {
-    const state = await call("/api/recovery");
+    const state = await call("/supervisor/api/recovery");
+    if (standIn && state.answering) {
+      window.location.reload();  // The chat is back at this address.
+      return;
+    }
     render(state);
     if ($("feedback").textContent === OFFLINE) setFeedback("");
     // Actions stay busy until handled, so the first idle answer asked for later is the outcome.
@@ -164,7 +187,7 @@ function listChanges(changes) {
 async function openPreview(action) {
   setFeedback("");
   try {
-    preview = await call("/api/recovery/preview", {action});
+    preview = await call("/supervisor/api/recovery/preview", {action});
   } catch (error) {
     setFeedback(error.message, true);
     return;
@@ -182,44 +205,63 @@ async function openPreview(action) {
     "Branch history and changes outside agent/ are kept. The agent will restart.";
   $("consent-label").hidden = !discard;
   $("consent").checked = false;
+  $("password-field").hidden = local;
+  $("password").value = "";
   $("confirmation-error").textContent = "";
   $("confirm").textContent = discard ? "Discard changes and retry" : "Restore version and retry";
   $("confirm").className = discard ? "danger" : "primary";
-  $("confirm").disabled = discard;
+  updateConfirm();
   dialog.showModal();
+}
+
+function updateConfirm() {
+  const action = dialog.dataset.action;
+  $("confirm").disabled = submitting || (action === "discard" && !$("consent").checked) ||
+    (!local && !$("password").value);
 }
 
 $("discard").addEventListener("click", () => openPreview("discard"));
 $("restore").addEventListener("click", () => openPreview("restore"));
-$("consent").addEventListener("change", () => { $("confirm").disabled = !$("consent").checked; });
+$("consent").addEventListener("change", updateConfirm);
+$("password").addEventListener("input", updateConfirm);
 $("cancel").addEventListener("click", () => dialog.close());
-dialog.addEventListener("close", () => { preview = null; $("consent").checked = false; });
+dialog.addEventListener("close", () => { preview = null; $("consent").checked = false; $("password").value = ""; });
 dialog.addEventListener("cancel", event => { if (submitting) event.preventDefault(); });
 
 $("confirmation-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (submitting || !preview || (preview.action === "discard" && !$("consent").checked)) return;
+  if (!local && !$("password").value) return;
   submitting = true;
   $("confirm").disabled = true;
   $("cancel").disabled = true;
   try {
-    await call("/api/recovery/action", {action: preview.action, token: preview.token, confirmed: true});
+    const request = {action: preview.action, token: preview.token, confirmed: true};
+    if (!local) request.password = $("password").value;
+    await call("/supervisor/api/recovery/action", request);
     remember(preview.action);
     dialog.close();
     setFeedback("Recovery requested. Waiting for the agent to restart.");
   } catch (error) {
-    $("confirmation-error").textContent = `${error.message} Close this dialog and open a fresh preview.`;
-    preview = null;
+    if (error.status === 403 || error.status === 429) {
+      // A wrong password keeps the preview: correct it and confirm again.
+      $("confirmation-error").textContent = error.message;
+      $("password").value = "";
+    } else {
+      $("confirmation-error").textContent = `${error.message} Close this dialog and open a fresh preview.`;
+      preview = null;
+    }
   } finally {
     submitting = false;
     $("cancel").disabled = false;
+    updateConfirm();
   }
 });
 
 $("retry").addEventListener("click", async () => {
   $("retry").disabled = true;
   try {
-    await call("/api/recovery/action", {action: "retry"});
+    await call("/supervisor/api/recovery/action", {action: "retry"});
     remember("retry");
     setFeedback("Retry requested. Waiting for the agent to restart.");
   } catch (error) {

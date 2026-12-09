@@ -1,7 +1,7 @@
-import base64
 import http.client
 import json
 import re
+import socket
 from pathlib import Path
 import sys
 import tempfile
@@ -18,7 +18,19 @@ from providers.web_search import Search
 from server import WebServer, load_pages
 from support import World, wait_for
 
-NETWORK_HOST = "8.8.8.8:3000"  # A public address: allowed, but never a local client.
+
+
+class SocketConnection(http.client.HTTPConnection):
+    """HTTP over the agent's Unix socket, as the supervisor's front door sends it."""
+
+    def __init__(self, path):
+        super().__init__("veyra", timeout=5)
+        self.path = str(path)
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(self.path)
 
 
 class WebTest(unittest.TestCase):
@@ -42,7 +54,8 @@ class WebTest(unittest.TestCase):
         self.app = App(self.root, env={}, open_browser=lambda url: True, run_command=self.run_command)
         self.worker = threading.Thread(target=self.app.run, daemon=True)
         self.worker.start()
-        self.web = WebServer(self.app, port=0, host="127.0.0.1")
+        self.socket = self.root / "run" / "veyra.sock"
+        self.web = WebServer(self.app, self.socket)
         wait_for(lambda: self.app.ready)
 
     def run_command(self, command, cwd):
@@ -59,17 +72,15 @@ class WebTest(unittest.TestCase):
     def tearDown(self):
         self.stop()
 
-    def request(self, method, path, body=None, host=None, origin=True, password=None, headers=None):
-        host = host or f"127.0.0.1:{self.web.port}"
-        sent = {"Host": host, **(headers or {})}
+    def request(self, method, path, body=None, remote=False, client=None, headers=None):
+        """A request as the front door passes it on: from this computer, or a signed-in device."""
+        sent = {"Host": "veyra", "X-Veyra-Client": client or ("remote" if remote else "local"), **(headers or {})}
+        if client == "":
+            del sent["X-Veyra-Client"]
         if body is not None:
             body = json.dumps(body)
             sent.update({"Content-Type": "application/json", "Content-Length": str(len(body.encode()))})
-        if origin and method == "POST":
-            sent["Origin"] = "http://" + host
-        if password is not None:
-            sent["Authorization"] = "Basic " + base64.b64encode(f"veyra:{password}".encode()).decode()
-        connection = http.client.HTTPConnection("127.0.0.1", self.web.port, timeout=5)
+        connection = SocketConnection(self.socket)
         connection.putrequest(method, path, skip_host=True)
         for name, value in sent.items():
             connection.putheader(name, value)
@@ -120,11 +131,10 @@ class Chat(WebTest):
         self.assertEqual(self.request("GET", "/fonts/OFL-Noto.txt")[0], 404)
 
     def test_unreadable_or_null_json_gets_an_answer(self):
-        host = f"127.0.0.1:{self.web.port}"
         for body in ("null", "{nope", "[1, 2]"):
-            connection = http.client.HTTPConnection("127.0.0.1", self.web.port, timeout=5)
+            connection = SocketConnection(self.socket)
             connection.request("POST", "/api/messages", body=body, headers={
-                "Host": host, "Origin": "http://" + host, "Content-Type": "application/json"})
+                "X-Veyra-Client": "local", "Content-Type": "application/json"})
             self.assertEqual(connection.getresponse().status, 400, body)
             connection.close()
 
@@ -172,7 +182,6 @@ class Chat(WebTest):
         self.assertTrue(started.wait(5))
         status = self.events()["status"]
         self.assertEqual((status["busy"], status["stopping"], status["working_seconds"]), (True, False, 0))
-        self.assertEqual(self.request("POST", "/api/cancel", {}, origin=False)[0], 403)
         self.assertEqual(self.request("POST", "/api/cancel", {})[0], 202)
         wait_for(lambda: not self.app.busy)
         data = self.events()
@@ -221,33 +230,47 @@ class Sessions(WebTest):
         self.assertEqual(version, {"ready": True, "ui_version": self.app.session_id})
 
 
-class NetworkAccess(WebTest):
-    def test_other_devices_need_the_password_for_everything(self):
-        for path in ("/", "/api/events?after=0", "/api/keys", "/chat.js"):
-            self.assertEqual(self.request("GET", path, host=NETWORK_HOST)[0], 401, path)
-        self.assertEqual(self.say("Hello", host=NETWORK_HOST)[0], 401)
-        self.assertEqual(self.request("GET", "/", host=NETWORK_HOST, password="wrong")[0], 401)
-        self.assertEqual(self.request("GET", "/", host=NETWORK_HOST, password="veyra")[0], 200)
-        status = self.events(host=NETWORK_HOST, password="veyra")["status"]
-        self.assertFalse(status["local_client"])
-        self.assertTrue(status["password_is_default"])
+class Clients(WebTest):
+    """The front door says who is asking; the agent only listens on its private socket."""
 
-    def test_host_names_and_foreign_origins_are_refused(self):
-        self.assertEqual(self.request("GET", "/", host="evil.example:3000")[0], 403)
-        self.assertEqual(self.request("GET", "/", host="10.0.0.5:3000")[0], 403)
-        status, _, _ = self.request("POST", "/api/messages", {"text": "hi"}, origin=False,
-                                    headers={"Origin": "http://evil.example"})
-        self.assertEqual(status, 403)
+    def test_the_front_door_says_whether_this_computer_is_asking(self):
+        self.assertTrue(self.events()["status"]["local_client"])
+        self.assertFalse(self.events(remote=True)["status"]["local_client"])
+        for unknown in ("", "LOCAL", "local, remote"):
+            with self.subTest(header=unknown):
+                self.assertFalse(self.events(client=unknown)["status"]["local_client"])
+
+    def test_the_socket_is_private_and_removed_on_close(self):
+        self.assertEqual(self.socket.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.socket.parent.stat().st_mode & 0o777, 0o700)
+        self.stop()
+        self.assertFalse(self.socket.exists())
+        self.socket.write_text("left behind")
+        self.start()
+        self.assertEqual(self.request("GET", "/api/version")[0], 200)
+
+    def test_refusals_come_after_the_whole_body_is_read(self):
+        # Larger than a socket buffer: answering before reading it would break the front door's send.
+        big = {"text": "x" * 400_000}
+        self.assertEqual(self.request("POST", "/api/messages", big)[0], 413)
+        self.assertEqual(self.request("POST", "/api/nothing", big)[0], 404)
+        self.assertEqual(self.request("POST", "/api/keys", big, remote=True)[0], 403)
+        self.assertEqual(self.say("Still here")[0], 202)
+
+    def test_there_is_no_password_route_any_more(self):
+        self.assertEqual(self.request("POST", "/api/password", {"current_password": "veyra",
+                                                                "new_password": "a-new-password"})[0], 404)
+        self.assertNotIn("password_is_default", self.events()["status"])
 
     def test_host_browser_sign_in_links_only_reach_this_computer(self):
         self.say("Use my ChatGPT subscription.")
         wait_for(lambda: self.app.conversation.status["sign_in_url"])
         self.assertEqual(self.events()["status"]["service"]["sign_in_url"], "https://sign-in.example/chatgpt")
-        remote = self.events(host=NETWORK_HOST, password="veyra")["status"]["service"]
+        remote = self.events(remote=True)["status"]["service"]
         self.assertIsNone(remote["sign_in_url"])
 
     def test_claude_sign_in_finishes_from_another_device_with_a_pasted_code(self):
-        remote = dict(host=NETWORK_HOST, password="veyra")
+        remote = dict(remote=True)
         self.world.link_ready.clear()
         self.world.steps = ["Downloading Claude Code: 48 of 112 MB"]
         self.say("Use my Claude subscription.")
@@ -272,8 +295,9 @@ class NetworkAccess(WebTest):
 
     def test_api_keys_are_saved_only_from_this_computer(self):
         body = {"provider": "openai", "key": "sk-test-openai-123"}
-        self.assertEqual(self.request("POST", "/api/keys", body, host=NETWORK_HOST, password="veyra")[0], 403)
-        self.assertFalse(self.request("GET", "/api/keys", host=NETWORK_HOST, password="veyra")[1]["can_save_keys"])
+        self.assertEqual(self.request("POST", "/api/keys", body, remote=True)[0], 403)
+        self.assertEqual(self.request("POST", "/api/keys", body, client="")[0], 403)
+        self.assertFalse(self.request("GET", "/api/keys", remote=True)[1]["can_save_keys"])
         self.assertEqual(self.request("POST", "/api/keys", body)[0], 200)
         keys = self.request("GET", "/api/keys")[1]
         self.assertTrue(keys["can_save_keys"])
@@ -282,27 +306,6 @@ class NetworkAccess(WebTest):
         self.assertNotIn("sk-test", json.dumps(keys))
         self.assertNotIn("sk-test", json.dumps(self.events()))
         self.assertEqual(self.request("POST", "/api/keys", {"provider": "openai", "key": "has space"})[0], 400)
-
-
-class Password(WebTest):
-    def change(self, current, new, **options):
-        return self.request("POST", "/api/password", {"current_password": current, "new_password": new}, **options)
-
-    def test_changing_the_password_needs_the_current_one(self):
-        self.assertEqual(self.change("wrong", "a-new-password")[0], 403)
-        self.assertEqual(self.change("veyra", "short")[0], 400)
-        self.assertEqual(self.change("veyra", "veyra")[0], 400)
-        self.assertEqual(self.change("veyra", "a-new-password", host=NETWORK_HOST, password="veyra")[0], 200)
-        self.assertEqual(self.request("GET", "/", host=NETWORK_HOST, password="veyra")[0], 401)
-        self.assertEqual(self.request("GET", "/", host=NETWORK_HOST, password="a-new-password")[0], 200)
-        self.assertFalse(self.events()["status"]["password_is_default"])
-
-    def test_the_password_survives_a_restart(self):
-        self.change("veyra", "a-new-password")
-        self.stop()
-        self.start()
-        self.assertEqual(self.request("GET", "/", host=NETWORK_HOST, password="a-new-password")[0], 200)
-        self.assertEqual(self.request("GET", "/", host=NETWORK_HOST, password="veyra")[0], 401)
 
 
 class WebSearchSwitch(WebTest):
@@ -319,10 +322,9 @@ class WebSearchSwitch(WebTest):
         self.say("Use my Claude subscription.")
         return self.world.provider
 
-    def test_checked_and_protected(self):
+    def test_checked(self):
         for body in ({"enabled": "off"}, {"on": True}, [False]):
             self.assertEqual(self.request("POST", "/api/web-search", body)[0], 400)
-        self.assertEqual(self.request("POST", "/api/web-search", {"enabled": False}, origin=False)[0], 403)
         self.assertIs(self.searching(), True)
 
     def test_saves_at_once_without_a_chat_message(self):
@@ -391,6 +393,18 @@ class Pages(unittest.TestCase):
         fonts = [route for route in pages if route.startswith("/fonts/")]
         self.assertTrue(fonts)
         self.assertTrue(all(route.endswith(".woff2") for route in fonts))
+
+    def test_no_page_takes_a_path_the_front_door_owns(self):
+        for route in load_pages():
+            self.assertFalse(route in ("/sign-in", "/recovery") or route.startswith("/supervisor/"), route)
+
+    def test_password_settings_talk_to_the_front_door(self):
+        web = Path(__file__).resolve().parents[1] / "web"
+        html, script = (web / "chat.html").read_text(), (web / "chat.js").read_text()
+        self.assertIn('href="/recovery"', html)
+        self.assertIn('"/supervisor/api/"', script)
+        self.assertNotIn("Authorization", script)
+        self.assertNotIn("veyra / veyra", html)
 
     def test_the_web_search_switch_saves_without_a_chat_message(self):
         web = Path(__file__).resolve().parents[1] / "web"

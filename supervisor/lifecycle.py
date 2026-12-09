@@ -1,8 +1,9 @@
 """Run the agent from the checked-out commit and follow HEAD.
 
 The agent is a black box: `agent/START` with no arguments, in its own process
-group. A new HEAD is a new version. A version that keeps running for ten
-seconds becomes the last working version that recovery can restore.
+group, with VEYRA_SOCKET naming the Unix socket it serves HTTP on. A new HEAD
+is a new version. A version that keeps running for ten seconds becomes the last
+working version that recovery can restore.
 """
 
 import fcntl
@@ -83,9 +84,9 @@ def _require_clean(repo) -> None:
 class AgentProcess:
     """One run of agent/START and everything in its process group."""
 
-    def __init__(self, agent_dir: Path, on_line):
+    def __init__(self, agent_dir: Path, on_line, env=None):
         self.popen = subprocess.Popen(
-            [str(agent_dir / "START")], cwd=agent_dir, start_new_session=True,
+            [str(agent_dir / "START")], cwd=agent_dir, start_new_session=True, env=env,
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="backslashreplace")
         self.pid = self.popen.pid
@@ -146,8 +147,9 @@ class AgentProcess:
 class Lifecycle:
     """The supervisor's main loop. Only this thread starts or stops the agent."""
 
-    def __init__(self, repo, journal, recovery):
+    def __init__(self, repo, journal, recovery, agent_env=None):
         self.repo = repo
+        self.agent_env = agent_env
         self.journal = journal
         self.recovery = recovery
         self.agent = None
@@ -274,7 +276,7 @@ class Lifecycle:
             self.restart_at = None
             self.journal.note(f"Starting the agent at {revision[:12]}.")
             try:
-                self.agent = AgentProcess(agent_dir, self.journal.note)
+                self.agent = AgentProcess(agent_dir, self.journal.note, self.agent_env)
             except OSError as exc:
                 self.journal.fail(f"Veyra couldn't launch its agent: {exc}")
                 self.active_revision = None

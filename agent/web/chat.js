@@ -22,7 +22,8 @@ let cursor = 0;
 let connected = false;
 let historyLoaded = false;  // Entries already there when the page opens never animate.
 let notice = "";
-let authorization = "";     // Set after a password change, so this tab stays signed in.
+// Sign-in for other devices belongs to the supervisor's front door, not to this page's server.
+let access = {local: true, password_set: false, locked_until: null};
 let polling = Promise.resolve();
 let stopping = false;       // A Stop request is on its way.
 const saving = {message: false, password: false, key: false, code: false, search: false};
@@ -352,7 +353,6 @@ function refresh() {
   const online = connected && status.ready;
   $("#connection").textContent = online ? "Connected" : connected ? "Starting" : "Reconnecting";
   $("#connection").classList.toggle("online", online);
-  $("#password-reminder").hidden = !status.password_is_default;
   $("#model-status").textContent = $("#settings-status").textContent = serviceLine();
   $("#version").textContent = COMMIT.test(status.commit || "") ? "version " + status.commit.slice(0, 7) : "";
   $$("[data-provider]").forEach(button => {
@@ -421,7 +421,7 @@ function refresh() {
 // Talking to the server -----------------------------------------------------------------
 
 function headers(json = false) {
-  return {...(json ? {"Content-Type": "application/json"} : {}), ...(authorization ? {Authorization: authorization} : {})};
+  return json ? {"Content-Type": "application/json"} : {};
 }
 
 async function load() {
@@ -430,6 +430,11 @@ async function load() {
     while (more) {
       const saves = searchSaves;
       const response = await fetch("/api/events?after=" + cursor, {cache: "no-store", headers: headers()});
+      if (response.status === 401) {
+        // This device's session ended (signed out, or the password changed elsewhere).
+        window.location.assign("/sign-in");
+        return;
+      }
       if (!response.ok) throw new Error("Veyra is unavailable");
       const data = await response.json();
       if (window.VeyraUpdates.check(data.status)) return;
@@ -671,12 +676,55 @@ $("#api-form").addEventListener("submit", async event => {
   }
 });
 
-// Network password ----------------------------------------------------------------------
+// Access from other devices --------------------------------------------------------------
+// The supervisor keeps the password, the sessions and the soft lock; this page only asks it.
 
-$$("[data-password-settings]").forEach(button => button.addEventListener("click", () => {
+async function supervisor(path, payload) {
+  const response = await fetch("/supervisor/api/" + path, payload === undefined ? {cache: "no-store"} :
+    {method: "POST", cache: "no-store", headers: headers(true), body: JSON.stringify(payload)});
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Veyra’s front door couldn’t do that. Try again.");
+  return result;
+}
+
+function minutesLeft(until) {
+  const minutes = Math.max(1, Math.ceil((until * 1000 - Date.now()) / 60000));
+  return minutes + (minutes === 1 ? " more minute" : " more minutes");
+}
+
+function showAccess() {
+  const locked = Boolean(access.locked_until && access.locked_until * 1000 > Date.now());
+  $("#password-summary").textContent = !access.password_set ? "Not set, so only this computer can open Veyra"
+    : locked ? "Sign-in is locked after too many wrong passwords" : "Other devices sign in with it";
+  $("#unlock-sign-in").hidden = !(access.local && locked);
+  if (locked) $("#unlock-summary").textContent = "Locked for " + minutesLeft(access.locked_until);
+  $("#sign-out").hidden = access.local;
+}
+
+async function loadAccess() {
+  try {
+    access = await supervisor("access");
+    $("#access-problem").hidden = true;
+  } catch (error) {
+    $("#access-problem").textContent = error.message;
+    $("#access-problem").hidden = false;
+  }
+  showAccess();
+}
+settings.addEventListener("toggle", () => { if (settings.open) loadAccess(); });
+
+$("#password-settings").addEventListener("click", () => {
   settings.open = false;
+  // This computer can set or replace the password without the old one; other devices need it.
+  const current = !access.local;
+  $("#current-password-field").hidden = !current;
+  $("#current-password").required = current;
+  $("#password-title").textContent = access.password_set ? "Change password" : "Set a password";
+  $("#password-intro").textContent = access.password_set ?
+    "Other devices sign in with this password. Saving a new one signs out every device" + (current ? " except this one." : ".") :
+    "Other devices can open Veyra once a password is set. Choose one you don’t use anywhere else.";
   passwordDialog.showModal();
-}));
+});
 $("#password-cancel").addEventListener("click", () => passwordDialog.close());
 passwordDialog.addEventListener("cancel", event => { if (saving.password) event.preventDefault(); });
 passwordDialog.addEventListener("close", () => { $("#password-form").reset(); $("#password-status").textContent = ""; });
@@ -688,28 +736,50 @@ $("#password-form").addEventListener("submit", async event => {
     $("#password-status").textContent = "The new passwords do not match.";
     return;
   }
+  const first = !access.password_set;
   saving.password = true;
   $("#password-status").textContent = "Saving…";
   $("#password-save").disabled = $("#password-cancel").disabled = true;
   refresh();
   try {
-    await polling;  // Let the current poll finish with the credentials it started with.
-    const response = await fetch("/api/password", {method: "POST", headers: headers(true),
-      body: JSON.stringify({current_password: $("#current-password").value, new_password: password})});
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "Could not update the password.");
-    // Kept only in memory: browsers ask for the new password at the next sign-in.
-    authorization = "Basic " + btoa(String.fromCharCode(...new TextEncoder().encode("veyra:" + password)));
-    status.password_is_default = false;
-    notice = "Password updated. Use your new password the next time you sign in.";
+    await polling;  // The old session ends with the change; don't let a poll land in between.
+    const request = {new_password: password};
+    if (!access.local) request.current_password = $("#current-password").value;
+    await supervisor("password", request);
+    notice = first ? "Password saved. Other devices can now sign in with it." :
+      "Password changed. Every other device was signed out.";
     passwordDialog.close();
   } catch (error) {
     $("#password-status").textContent = error.message;
   } finally {
     saving.password = false;
     $("#password-save").disabled = $("#password-cancel").disabled = false;
+    await loadAccess();
     refresh();
   }
 });
+
+$("#unlock-sign-in").addEventListener("click", async () => {
+  try {
+    await supervisor("unlock", {});
+    notice = "Sign-in unlocked. Other devices can try their password again.";
+  } catch (error) {
+    notice = error.message;
+  }
+  await loadAccess();
+  refresh();
+});
+
+$("#sign-out").addEventListener("click", async () => {
+  try {
+    await supervisor("sign-out", {});
+    window.location.assign("/sign-in");
+  } catch (error) {
+    notice = error.message;
+    refresh();
+  }
+});
+
+loadAccess();
 
 poll();

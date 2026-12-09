@@ -151,10 +151,6 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 .chat-page footer>*{max-width:var(--measure);margin-left:auto;margin-right:auto}
 #activity{margin-top:0;margin-bottom:10px;font-size:13.5px;color:var(--moss)}
 .chat-page #activity:empty{display:none}
-.password-reminder{margin-bottom:10px;padding:11px 14px;border:1px solid var(--resin-line);border-left:4px solid var(--resin-edge);border-radius:10px;background:var(--resin-wash);color:var(--resin-ink);font-size:14px;line-height:1.5}
-.password-reminder:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:16px}
-.password-reminder p{margin:0}
-.password-reminder button{flex-shrink:0;min-height:36px;padding:6px 12px;border:1px solid var(--resin-edge);border-radius:8px;background:transparent;color:var(--resin-ink);font-size:13.5px;font-weight:600}
 #composer{display:flex;align-items:flex-end;gap:8px;padding:6px;background:var(--paper);border:1px solid var(--control);border-radius:14px}
 #composer:focus-within{border-color:var(--evergreen);box-shadow:0 0 0 3px #36b99547}
 #composer textarea{flex:1;min-width:0;min-height:40px;max-height:min(180px,calc(var(--chat-height,100dvh) * .3));padding:9px 6px;border:0;outline:none;resize:none;overflow-y:auto;background:transparent;color:var(--ink);font-size:16px;line-height:1.45}
@@ -208,6 +204,11 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 #web-search-error{color:var(--rust)}
 .menu button.danger{color:var(--rust)}
 .menu button.danger:hover:not(:disabled){background:var(--rust-wash)}
+/* Recovery is the supervisor's page: a link, styled like the rows around it. */
+.menu .menu-link{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-height:48px;padding:10px 12px;margin:0 0 4px;border-radius:10px;color:var(--ink);font-size:15px;font-weight:500;text-decoration:none}
+.menu .menu-link small{font-size:13px;font-weight:400;color:var(--moss)}
+.menu .menu-link:hover{background:var(--fog)}
+.menu .access-problem{color:var(--rust)}
 
 /* ---------- Dialogs ---------- */
 dialog{width:min(460px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;padding:26px;border:1px solid var(--line);border-radius:16px;background:var(--paper);color:var(--ink);box-shadow:var(--lift)}
@@ -252,11 +253,7 @@ dialog::backdrop{background:#0e221e66}
   .menu{top:auto;left:0;width:auto;max-height:88%;border-radius:16px 16px 0 0}
   .settings[open] .menu{animation-name:sheet}
   .menu-head{padding-top:18px}
-  .password-reminder:not([hidden]){flex-direction:column;align-items:stretch;gap:8px}
-  .password-reminder button{align-self:flex-start}
-  .chat-page.keyboard-open #password-reminder{display:none}
   dialog{padding:22px}
 }
 @keyframes sheet{from{transform:translateY(24px);opacity:0}to{transform:none;opacity:1}}
-@media (max-height:500px) and (pointer:coarse){.chat-page.keyboard-open #password-reminder{display:none}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none !important;transition:none !important}}

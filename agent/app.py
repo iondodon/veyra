@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""Veyra's agent: the web app on port 3000 and the conversation behind it.
+"""Veyra's agent: the web app behind the supervisor's front door, and the conversation behind it.
 
 One worker thread handles chat messages in order. The web server only records messages,
 queues them, reads the chat log and status, and can stop the message being handled.
 """
 
-import base64
-import hashlib
 import json
 import os
 from pathlib import Path
 import queue
 import re
 import secrets
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -68,7 +67,6 @@ class App:
         self.started = 0.0     # when that message was accepted (time.monotonic())
         self.lock = threading.Lock()
         self.inbox = queue.Queue()
-        self.accepted = set()  # Fingerprints of Authorization headers that matched the password.
         context = providers.Context(env=env, vault=self.vault, claude_dir=state / "secrets/claude",
                                     gemini_dir=state / "secrets/gemini", tools_dir=state / "tools")
         self.conversation = Conversation(post=self.post, settings=self.store, context=context,
@@ -131,7 +129,7 @@ class App:
                 "stopping": bool(job and job.cancelled),
                 "approval_id": approval_id, "service": service,
                 "session_id": self.session_id, "ui_version": self.session_id, "commit": self.commit,
-                "password_is_default": self.vault.password_is_default(), "local_client": local}
+                "local_client": local}
 
     def events(self, after, local):
         start = max(after, self.session_start)
@@ -221,43 +219,6 @@ class App:
                   f"You can now ask me to use the {name} API.")
         return 200, {"ok": True}
 
-    def change_password(self, payload):
-        if not isinstance(payload, dict):
-            return 400, {"error": "Enter your current and new passwords."}
-        current, new = payload.get("current_password"), payload.get("new_password")
-        if not isinstance(current, str) or len(current) > 256:
-            return 400, {"error": "Enter your current password."}
-        if not isinstance(new, str) or not 8 <= len(new) <= 256:
-            return 400, {"error": "Choose a new password of 8–256 characters."}
-        with self.lock:
-            if not self.vault.check_password(current):
-                return 403, {"error": "The current password is incorrect."}
-            if new == current:
-                return 400, {"error": "Choose a different password."}
-            self.vault.set_password(new)
-            self.accepted.clear()
-        return 200, {"ok": True}
-
-    def authorized(self, header):
-        """Check HTTP Basic credentials: user veyra and the network password."""
-        scheme, _, encoded = (header or "").partition(" ")
-        if scheme.lower() != "basic" or len(encoded) > 1000:
-            return False
-        fingerprint = hashlib.sha256(encoded.encode()).hexdigest()
-        if fingerprint in self.accepted:
-            return True
-        try:
-            user, _, password = base64.b64decode(encoded, validate=True).decode().partition(":")
-        except ValueError:
-            return False
-        if user != "veyra" or not self.vault.check_password(password):
-            return False
-        with self.lock:
-            if len(self.accepted) > 32:
-                self.accepted.clear()
-            self.accepted.add(fingerprint)
-        return True
-
 
 def self_test():
     """Check that this version can start, without opening ports or calling any service."""
@@ -292,11 +253,21 @@ def fail(details):
 def main(argv):
     if "--self-test" in argv:
         return self_test()
+    socket_path = os.environ.get("VEYRA_SOCKET")
+    if not socket_path:
+        print("Start Veyra with supervisor/supervisor: it gives the agent its socket (VEYRA_SOCKET) "
+              "and is the address you open.", file=sys.stderr, flush=True)
+        return 2
     from server import WebServer
     app = App()
-    web = WebServer(app, port=int(os.environ.get("VEYRA_WEB_PORT", "3000")))
-    print(f"Open Veyra at http://localhost:{web.port}", flush=True)
-    app.run()
+    web = WebServer(app, socket_path)
+    # The supervisor stops each version with SIGTERM: leave through `finally`, removing the socket.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    print(f"Serving on {socket_path}", flush=True)
+    try:
+        app.run()
+    finally:
+        web.close()
     return 0
 
 

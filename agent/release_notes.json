@@ -1,10 +1,14 @@
 {
-  "summary": "Settings \u2192 Web search is now a simple on/off switch. Flipping it saves at once and adds nothing to the chat.",
-  "instructions": "Open Settings and find Web search. Flip the Search the web switch with the mouse, or with Space or Enter: it saves at once, adds nothing to the chat, keeps Settings open and stays the same after Veyra restarts. Changing it starts a new conversation with the model; the chat stays on screen. While Veyra is working or a command request waits for your answer, the switch is dimmed with a short line saying why. /search on and /search off still work, and the switch follows them in every open tab. To check it, turn the switch off, close and reopen Settings, and see that it still says Off. If a save fails, the switch stays as it was and a short error appears under it.",
+  "summary": "Sign-in for other devices and recovery now live at Veyra's own address.",
+  "instructions": "The supervisor now answers on port 3000 and passes the chat to the agent, which no longer listens on the network. On this computer, open http://localhost:3000 as before, with nothing to sign in. Other devices can't open Veyra until you set a password: open Settings, choose Password for other devices, and save one. Then, on another device, open this computer's IP address on port 3000 and sign in; the browser stays signed in for 30 days. The old login veyra / veyra no longer works. Five wrong passwords lock sign-in for five minutes, and while it is locked, Settings on this computer shows Unlock sign-in. Recovery moved from port 3001 to /recovery, also linked in Settings, and when Veyra can't start, its address shows recovery instead of an error. On another device, Settings has Sign out of this device, and discarding or restoring code in recovery asks for the password again.",
   "links": [
     {
       "label": "Chat",
       "path": "/"
+    },
+    {
+      "label": "Recovery",
+      "path": "/recovery"
     }
   ]
 }

@@ -89,3 +89,46 @@ def process_exists(pid: int) -> bool:
     except ProcessLookupError:
         return False
     return True
+
+
+class FakeAgent:
+    """An agent stand-in on a Unix socket: answers every request with what it received."""
+
+    def __init__(self, path, set_cookie=None):
+        import http.server
+        import json
+        import socketserver
+        import threading
+
+        received = self.received = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def answer(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                request = {"method": self.command, "path": self.path, "headers": dict(self.headers.items()),
+                           "body": self.rfile.read(length).decode()}
+                received.append(request)
+                body = json.dumps(request).encode()
+                self.send_response(201)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("X-Agent", "yes")
+                if set_cookie:
+                    self.send_header("Set-Cookie", set_cookie)
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = do_POST = answer
+
+        class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+            daemon_threads = True
+
+        self.server = Server(str(path), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()

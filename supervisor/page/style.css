@@ -1,5 +1,6 @@
-/* Veyra recovery page. Tokens and rules come from agent/DESIGN.md. The supervisor
-   never serves agent files, so the bundled fonts are replaced by system stacks. */
+/* The supervisor's own pages: recovery and sign-in. Tokens and rules come from agent/DESIGN.md.
+   They must work while the agent is down, so they never load agent files: the bundled fonts are
+   replaced by system stacks. */
 :root{
   --evergreen:#142f2a; --evergreen-2:#1f433b; --night:#0e221e;
   --fog:#e9efeb; --paper:#f8faf7;
@@ -27,9 +28,13 @@ code{font-family:var(--mono);font-size:.9em}
 
 /* ---------- Top bar: logo, page and the agent's state ---------- */
 .topbar{display:flex;align-items:center;gap:14px;min-height:56px;padding:0 24px;border-bottom:1px solid var(--line)}
-.brand{display:inline-flex;align-items:center;gap:10px;color:var(--evergreen);font:700 22px/1 var(--display);font-stretch:condensed}
+.brand{display:inline-flex;align-items:center;gap:10px;color:var(--evergreen);font:700 22px/1 var(--display);font-stretch:condensed;text-decoration:none}
 .mark{display:block;width:28px;height:28px;flex-shrink:0}
-.page-name{font-size:14px;color:var(--moss)}
+/* Text links between the pages; the current one is underlined in evergreen. */
+.pages{display:flex;gap:18px;margin-left:10px}
+.pages a{padding:4px 0;color:var(--moss);font-size:14px;text-decoration:none;border-bottom:2px solid transparent}
+.pages a:hover{color:var(--evergreen)}
+.pages a[aria-current=page]{color:var(--evergreen);font-weight:600;border-bottom-color:var(--evergreen)}
 .agent-status{display:inline-flex;align-items:center;gap:8px;margin:0 0 0 auto;font-size:13px;color:var(--moss);white-space:nowrap}
 .agent-status::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--control)}
 .agent-status[data-state=running]::before{background:var(--jade)}
@@ -66,6 +71,9 @@ button.destructive{border-color:var(--rust-line);color:var(--rust)}
 button.destructive:hover:not(:disabled){background:var(--rust-wash)}
 button.danger{border-color:var(--rust);background:var(--rust);color:#fff}
 button.danger:hover:not(:disabled){background:#8a3522}
+a.button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:9px 18px;border:1px solid var(--control);border-radius:10px;color:var(--evergreen);font:600 15px/1.3 var(--sans);text-decoration:none}
+a.button.primary{border-color:var(--evergreen);background:var(--evergreen);color:var(--paper)}
+a.button.primary:hover{background:var(--evergreen-2)}
 .actions,.dialog-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:28px}
 .actions .destructive{margin-left:auto}
 .feedback{margin:14px 0 0;font-size:14px;color:var(--moss);overflow-wrap:anywhere}
@@ -98,6 +106,23 @@ dialog[data-action=discard] .warning{color:var(--rust)}
 .consent{display:flex;align-items:flex-start;gap:10px;min-height:44px;margin-top:14px;padding-top:4px;font-size:15px;cursor:pointer}
 .consent input{flex-shrink:0;width:18px;height:18px;margin:2px 0 0;accent-color:var(--rust)}
 .confirmation-error{margin:12px 0 0;color:var(--rust);overflow-wrap:anywhere}
+
+/* ---------- Password fields: the dialog on another device, and sign-in ---------- */
+.field{margin-top:18px}
+.field label,.sign-in label{display:block;margin:0 0 7px;font-size:14px;font-weight:600}
+.hint{margin:0 0 8px;font-size:14px;line-height:1.5;color:var(--moss)}
+input[type=password]{width:100%;min-width:0;min-height:44px;padding:10px 12px;border:1px solid var(--control);border-radius:10px;background:var(--paper);color:var(--ink);font:400 16px/1.3 var(--sans)}
+input[type=password]:focus-visible{outline:3px solid #36b99566;outline-offset:0;border-color:var(--evergreen)}
+input[type=password]:disabled{opacity:.55}
+
+/* ---------- Sign-in: one narrow panel, the password and one button ---------- */
+.sign-in-page main{max-width:31rem;padding-top:56px}
+.sign-in{margin-top:26px}
+.sign-in-row{display:flex;gap:10px}
+.sign-in-row input{flex:1}
+.sign-in-row button{flex-shrink:0}
+.problem{margin:10px 0 0;color:var(--rust);font-size:14px;overflow-wrap:anywhere}
+.problem:empty{margin:0}
 .confirmation-error:empty{margin:0}
 .dialog-actions{margin-top:22px}
 
@@ -105,6 +130,10 @@ dialog[data-action=discard] .warning{color:var(--rust)}
 @media (max-width:540px){
   .topbar{gap:10px;padding:0 16px}
   .brand{font-size:21px}
+  .pages{gap:14px;margin-left:4px}
+  .agent-status{font-size:0;gap:0}
+  .sign-in-page main{padding-top:28px}
+  .sign-in-row{flex-direction:column}
   main{padding:20px 16px 32px}
   .panel{padding:26px 20px 22px}
   h1{font-size:31px}

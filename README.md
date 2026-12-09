@@ -37,15 +37,21 @@ Replies have no time limit. While Veyra works, **Stop** replaces **Send** and en
 the model request or the running command stops, nothing more runs for it, and the model never sees the
 stopped reply or command output.
 
-From another device on your private network, open `http://COMPUTER_IP:3000`. The first network login is
-`veyra` / `veyra`; change it in **Settings**. HTTP is unencrypted, so use an encrypted tunnel on networks
-you don't trust.
+## Other devices
+
+Other devices can't open Veyra until you set a password: on the computer running Veyra, open
+**Settings → Password for other devices**. Then open `http://COMPUTER_IP:3000` on the other device and
+sign in; the browser stays signed in for 30 days, or until the password changes. Five wrong passwords
+lock sign-in for five minutes, doubling up to an hour; **Settings → Unlock sign-in** on the Veyra
+computer lifts it. HTTP is unencrypted, so use an encrypted tunnel such as Tailscale on networks you
+don't trust.
 
 ## Stop and recover
 
-Stop the supervisor with **Ctrl+C**. If a version won't start, open **http://127.0.0.1:3001** on the
-Veyra computer to retry, discard uncommitted changes, or return to the last working version. Recovery
-works without the agent; don't expose its port to the network.
+Stop the supervisor with **Ctrl+C**. If a version won't start, Veyra's address shows the recovery page
+instead of the chat; it is also at **/recovery** and in Settings. Retry, discard uncommitted changes, or
+return to the last working version. Recovery works without the agent, from this computer or a signed-in
+device; on another device, discarding or restoring code asks for the password again.
 
 - `agent/`: the app and its connections to the services
 - `supervisor/`: starting, restarting and recovering the agent

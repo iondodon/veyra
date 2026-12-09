@@ -139,16 +139,6 @@ class Storage(unittest.TestCase):
                 raise RuntimeError("interrupted")
         self.assertEqual(vault.api_key("openai"), "sk-original-123")
 
-    def test_network_password_is_hashed_and_starts_as_the_default(self):
-        vault = Vault(self.root / "secrets", env={})
-        self.assertTrue(vault.password_is_default())
-        self.assertTrue(vault.check_password("veyra"))
-        vault.set_password("a-better-password")
-        self.assertFalse(vault.password_is_default())
-        self.assertFalse(vault.check_password("veyra"))
-        self.assertTrue(Vault(self.root / "secrets", env={}).check_password("a-better-password"))
-        self.assertNotIn(b"a-better-password", (self.root / "secrets/vault.db").read_bytes())
-
 
 class ReleaseNotes(unittest.TestCase):
     def test_notes_and_relative_links(self):
