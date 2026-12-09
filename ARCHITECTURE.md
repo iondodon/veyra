@@ -145,7 +145,7 @@ sign-in for five minutes, doubling up to an hour; the right password or this com
 | `GET /recovery` | The recovery page. |
 | `GET /supervisor/api/recovery` | The supervisor's status, `answering` (the agent answers on its socket) and `local`. |
 | `POST /supervisor/api/recovery/preview` and `/action` | Retry, discard and restore. From another device, discard and restore need `password` too. |
-| Anything else | Passed to the agent's socket with only `Content-Type`, `Accept`, `Accept-Language`, `User-Agent` and the conditional headers, plus `X-Veyra-Client`. Cookies and credentials stay at the front door. When the agent doesn't answer, a page request gets the recovery page (503), which reloads into the chat once the agent answers; API calls get 503. |
+| Anything else | Passed to the agent's socket with only `Content-Type`, `Accept`, `Accept-Language`, `User-Agent`, the conditional headers and `Range`/`If-Range`, plus `X-Veyra-Client`. Bodies stream both ways (up to 1 GiB in). Cookies and credentials stay at the front door. When the agent doesn't answer, a page request gets the recovery page (503), which reloads into the chat once the agent answers; API calls get 503. |
 
 ## Web API
 
