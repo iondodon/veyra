@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -74,8 +75,9 @@ class RecoveryTests(unittest.TestCase):
 
     def test_renames_and_unusual_filenames_are_previewed_and_discarded(self):
         git(self.root, "mv", "agent/existing.py", "agent/renamed\nfile.py")
-        names = ["agent/untracked\nfile.py", "agent/-rf", "agent/*.py", "agent/quote's \"name\".py",
-                 os.fsdecode(b"agent/latin-\xe9.py")]
+        names = ["agent/untracked\nfile.py", "agent/-rf", "agent/*.py", "agent/quote's \"name\".py"]
+        if sys.platform != "darwin":  # macOS's file system allows only UTF-8 names.
+            names.append(os.fsdecode(b"agent/latin-\xe9.py"))
         for name in names:
             write(self.root, name, "new\n")
         preview = self.recovery.preview("discard")

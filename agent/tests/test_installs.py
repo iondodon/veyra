@@ -36,6 +36,9 @@ def tarball(members):
     return buffer.getvalue()
 
 
+ZSTD = installs._zstd()  # Python 3.14 and later unpack Claude Code's compressed download; older ones fetch it plain.
+
+
 def zstd(data):
     from compression import zstd as module
     return module.compress(data)
@@ -48,7 +51,7 @@ class InstallTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def claude_routes(self, version="2.1.400", data=CLAUDE, packed=True):
+    def claude_routes(self, version="2.1.400", data=CLAUDE, packed=ZSTD):
         routes = {f"GET {CLAUDE_BASE}/stable": (200, version.encode()),
                   f"GET {CLAUDE_BASE}/{version}/manifest.json": manifest(version, "claude", data),
                   f"GET {CLAUDE_BASE}/{version}/linux-x64/claude": (200, data)}
@@ -64,6 +67,7 @@ class InstallTests(unittest.TestCase):
                 (200, {"version": version, "url": url, "sha512": digest or sha("sha512", archive)}),
                 f"GET {url}": (200, archive)}
 
+    @unittest.skipUnless(ZSTD, "needs Python 3.14's compression.zstd")
     def test_claude_code_downloads_compressed_and_checks_both_checksums(self):
         network = Network(routes=self.claude_routes()).install(self)
         # Another version of Veyra may keep its own copy in the same state folder: it's left alone.
@@ -126,6 +130,7 @@ class InstallTests(unittest.TestCase):
                 self.assertRaisesRegex(ProviderError, "larger than the release manifest"):
             installs.ensure(CLAUDE_CODE, self.tools)
 
+    @unittest.skipUnless(ZSTD, "needs Python 3.14's compression.zstd")
     def test_a_compressed_download_must_unpack_to_the_published_binary(self):
         routes = self.claude_routes()
         routes[f"GET {CLAUDE_BASE}/2.1.400/manifest.json"] = manifest("2.1.400", "claude", CLAUDE + b"other")
@@ -140,11 +145,12 @@ class InstallTests(unittest.TestCase):
         Network(routes=routes).install(self)
         with self.assertRaisesRegex(ProviderError, "didn't name a version"):
             installs.ensure(CLAUDE_CODE, self.tools)
-        routes = self.claude_routes()
-        routes[f"GET {CLAUDE_BASE}/2.1.400/manifest.zst.json"] = manifest("2.1.399", "claude.zst", b"x")
-        Network(routes=routes).install(self)
-        with self.assertRaisesRegex(ProviderError, "no build for this computer"):
-            installs.ensure(CLAUDE_CODE, self.tools)
+        for checked, binary in [("manifest.json", "claude")] + ([("manifest.zst.json", "claude.zst")] if ZSTD else []):
+            routes = self.claude_routes()
+            routes[f"GET {CLAUDE_BASE}/2.1.400/{checked}"] = manifest("2.1.399", binary, b"x")
+            Network(routes=routes).install(self)
+            with self.assertRaisesRegex(ProviderError, "no build for this computer"):
+                installs.ensure(CLAUDE_CODE, self.tools)
 
     def test_updates_replace_the_old_version_and_failures_keep_the_working_copy(self):
         Network(routes=self.claude_routes("2.1.400")).install(self)

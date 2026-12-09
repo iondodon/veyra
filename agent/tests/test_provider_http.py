@@ -188,8 +188,9 @@ class StopTests(unittest.TestCase):
         self.addCleanup(self.server.finish.set)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
 
-    def stopped_after_arrival(self, work):
-        """Run ``work`` as a request, stop it once the server has it; (outcome, seconds it took to end)."""
+    def stopped_after_arrival(self, work, ready=lambda: True):
+        """Run ``work`` as a request, stop it once the server has it and ``ready()``; (outcome, seconds
+        it took to end)."""
         job, outcome = Cancellation(), []
 
         def run():
@@ -201,6 +202,9 @@ class StopTests(unittest.TestCase):
         worker = threading.Thread(target=run)
         worker.start()
         self.assertTrue(self.server.arrived.wait(5))
+        deadline = time.monotonic() + 5
+        while not ready() and time.monotonic() < deadline:
+            time.sleep(0.01)
         stopped_at = time.monotonic()
         job.cancel()
         worker.join(5)
@@ -218,7 +222,7 @@ class StopTests(unittest.TestCase):
         def read():
             for event in http.request("GET", self.url + "/stream", timeout=30).events():
                 received.append(event)
-        outcome, seconds = self.stopped_after_arrival(read)
+        outcome, seconds = self.stopped_after_arrival(read, ready=lambda: received)  # Stop mid-stream.
         self.assertIsInstance(outcome, Cancelled)
         self.assertLess(seconds, 2)
         self.assertEqual(received, [{"type": "first"}])

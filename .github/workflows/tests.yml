@@ -28,6 +28,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
+      - name: macOS firewall state
+        if: runner.os == 'macOS'
+        run: echo "::notice title=Firewall::$(/usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate)"
       - name: Start script and self-test
         run: agent/START --self-test
       - name: Supervisor tests

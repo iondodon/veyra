@@ -18,7 +18,7 @@ import cancellation
 from conversation import STOPPED
 from providers import CommandResult, Reply
 from providers.web_search import Search
-from server import WebServer, load_pages
+from server import MAX_BODY, WebServer, load_pages
 from support import World, wait_for
 
 
@@ -337,7 +337,10 @@ class Clients(WebTest):
         self.assertEqual(self.request("POST", "/api/messages", big)[0], 413)
         self.assertEqual(self.request("POST", "/api/nothing", big)[0], 404)
         self.assertEqual(self.request("POST", "/api/keys", big)[0], 413)
-        self.assertEqual(self.request("POST", "/api/messages", big, signed_in=False)[0], 401)
+        # A refused body is read only up to the largest any request may have; past that the connection
+        # closes, and whether the answer arrives first depends on the system's socket buffers.
+        largest = {"text": "x" * (MAX_BODY - 20)}
+        self.assertEqual(self.request("POST", "/api/messages", largest, signed_in=False)[0], 401)
         self.assertEqual(self.say("Still here")[0], 202)
 
     def test_status_names_no_other_address(self):
@@ -544,6 +547,7 @@ class Ready(unittest.TestCase):
         say_ready(path)
         self.assertEqual(listener.recv(64), b"READY=1")
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "abstract socket names exist only on Linux")
     def test_abstract_sockets_start_with_an_at_sign(self):
         name = f"veyra-test-{os.getpid()}-{threading.get_ident()}"
         listener = self.listen("\0" + name)

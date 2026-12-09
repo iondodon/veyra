@@ -168,7 +168,7 @@ class ClaudeCodeTests(unittest.TestCase):
         installed.write_text(binary.read_text())
         installed.chmod(0o755)
         (tools / "claude-code/current").write_text("2.1.400\n")
-        self.assertEqual(client.binary, str(installed.resolve()))
+        self.assertEqual(Path(client.binary).resolve(), installed.resolve())  # macOS: /var is /private/var.
         self.assertIsNone(client.missing_client())
 
     def test_sign_in_installs_or_updates_claude_code_first(self):

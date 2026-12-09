@@ -79,8 +79,15 @@ class SupervisorProcessTests(unittest.TestCase):
             return state if predicate(state) else None
         state = wait_until(check, timeout)
         if state is None:
-            self.fail(f"the supervisor never reached the expected state; last status: {self.safe_status()}")
+            self.fail(f"the supervisor never reached the expected state; last status: {self.safe_status()}\n"
+                      f"its log ends:\n{self.log_end()}")
         return state
+
+    def log_end(self, lines=30):
+        try:
+            return "\n".join((self.root / "state/supervisor/supervisor.log").read_text().splitlines()[-lines:])
+        except OSError as exc:
+            return str(exc)
 
     def safe_status(self):
         try:
