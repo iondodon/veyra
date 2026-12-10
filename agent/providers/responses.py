@@ -14,7 +14,6 @@ from .chatgpt import RESOURCE, error_code, plan_error, plan_models
 
 URL = RESOURCE + "/responses"
 DEFAULT_OPENAI_MODEL = "gpt-5.6"
-TIMEOUT = 120
 
 SHELL_FUNCTION = {
     "type": "function", "name": "shell", "strict": True,
@@ -74,7 +73,7 @@ class ResponsesProvider(Conversation):
         }
         headers = {**self._headers(), "Accept": "text/event-stream"}
         try:
-            with http.request("POST", URL, headers=headers, json_body=body, timeout=TIMEOUT,
+            with http.request("POST", URL, headers=headers, json_body=body, timeout=None,
                               retries=self.retries) as response:
                 if not response.ok:
                     raise self._error(error_code(response.json()), response.status, response.request_id)

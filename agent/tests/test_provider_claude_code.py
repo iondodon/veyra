@@ -90,7 +90,7 @@ def searched(call_id, query, pages=None, *, links_text=None, error=False):
 
 
 def ran(command, stdout=""):
-    return CommandResult(command=command, stdout=stdout, stderr="", exit_code=0, timed_out_after=None)
+    return CommandResult(command=command, stdout=stdout, stderr="", exit_code=0)
 
 
 class ClaudeCodeTests(unittest.TestCase):
@@ -255,8 +255,9 @@ class ClaudeCodeTests(unittest.TestCase):
             self.assertIn(flag, command)
         for flag, value in (("--tools", ""), ("--mcp-config", '{"mcpServers":{}}'),
                             ("--output-format", "stream-json"), ("--permission-mode", "dontAsk"),
-                            ("--max-turns", "3"), ("--model", "sonnet")):
+                            ("--model", "sonnet")):
             self.assertEqual(command[command.index(flag) + 1], value)
+        self.assertNotIn("--max-turns", command)  # Veyra sets no step limit.
         self.assertEqual(json.loads(command[command.index("--json-schema") + 1])["required"], ["text", "commands"])
         system = command[command.index("--system-prompt") + 1]
         self.assertTrue(system.startswith("Veyra instructions\n\nReturn the response as structured data"))
@@ -278,7 +279,7 @@ class ClaudeCodeTests(unittest.TestCase):
         provider = providers.create("claude", self.context())
         failures = [reply(is_error=True), reply(commands=[None]), reply(commands=[""]),
                     json.dumps({"type": "result", "is_error": False, "structured_output": {"text": "Missing commands"}}),
-                    reply(commands=["ls"] * 33), reply(commands=["x" * 20001]), "secret-cli-output"]
+                    "secret-cli-output"]
         for n, failure in enumerate(failures, start=1):
             self.write(f"reply.{n}", failure)
         self.write(f"reply.{len(failures)}.code", "1")
@@ -309,8 +310,9 @@ class ClaudeCodeTests(unittest.TestCase):
             {"title": "News", "url": "https://news.example/a"}])
         self.assertEqual(provider.model, "claude-sonnet-5-5")
         command = self.args(next(call for call in self.calls() if call["stdin"] is not None))
-        for flag, value in (("--tools", "WebSearch"), ("--allowedTools", "WebSearch"), ("--max-turns", "10")):
+        for flag, value in (("--tools", "WebSearch"), ("--allowedTools", "WebSearch")):
             self.assertEqual(command[command.index(flag) + 1], value)
+        self.assertNotIn("--max-turns", command)
         self.assertIn("Your only direct tool is WebSearch", command[command.index("--system-prompt") + 1])
         # The conversation keeps only the reply; the search events are not replayed.
         self.assertEqual(provider._history[-1]["content"], {"text": "Python 3.14 is current.", "commands": [],
@@ -326,13 +328,11 @@ class ClaudeCodeTests(unittest.TestCase):
         self.assertEqual((answer.search.searches, answer.search.failures, answer.search.sources), (0, 1, []))
         self.assertIsNone(provider.ask("Veyra", "Hello", web_search=True).search)
 
-    def test_running_out_of_steps_is_explained(self):
-        self.write("reply.1", reply(is_error=True, subtype="error_max_turns"))
-        self.write("reply.1.code", "1")
-        provider = providers.create("claude", self.context())
-        with self.assertRaisesRegex(ProviderError, "all 10 of its steps"):
-            provider.ask("Veyra", "Research this", web_search=True)
-        self.assertEqual(provider._history, [])
+    def test_any_number_of_commands_of_any_length(self):
+        commands = ["echo " + "x" * 50000] + ["ls"] * 100
+        self.write("reply.1", reply("Many.", commands=commands))
+        answer = providers.create("claude", self.context()).ask("Veyra", "Do a lot")
+        self.assertEqual(answer.commands, commands)
 
     def test_a_reply_has_no_time_limit_and_stop_ends_claude_code_at_once(self):
         self.write("reply.1", reply("Too late"))

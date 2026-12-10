@@ -29,7 +29,7 @@ def call(commands, call_id="fc_1", name="shell", signature="sig-1"):
 
 
 def ran(command, stdout=""):
-    return CommandResult(command=command, stdout=stdout, stderr="", exit_code=0, timed_out_after=None)
+    return CommandResult(command=command, stdout=stdout, stderr="", exit_code=0)
 
 
 class GeminiAPITests(unittest.TestCase):
@@ -48,7 +48,7 @@ class GeminiAPITests(unittest.TestCase):
         seen = network.requests("POST", ENDPOINT)[0]
         self.assertEqual(seen.headers["x-goog-api-key"], KEY)
         self.assertNotIn(KEY, seen.url)
-        self.assertGreaterEqual(seen.timeout, 1200)
+        self.assertIsNone(seen.timeout)  # A reply takes as long as it needs.
         body = seen.json()
         self.assertEqual(body["systemInstruction"], {"parts": [{"text": "Be Veyra."}]})
         self.assertEqual(body["contents"], [{"role": "user", "parts": [{"text": "Hello"}]}])
@@ -105,6 +105,13 @@ class GeminiAPITests(unittest.TestCase):
         self.assertEqual(provider.ask("Be Veyra.", "Long").text, "Part one, part two.")
         self.assertEqual(network.seen[1].json()["continuationToken"], "token-1")
         self.assertEqual(provider._history[-1], {"role": "model", "parts": [text("Part one, "), text("part two.")]})
+
+    def test_a_reply_continues_as_often_as_it_needs(self):
+        parts = [answer(text(f"{n} "), finish="CONTINUATION", continuationToken=f"token-{n}") for n in range(12)]
+        network = Network(*parts, answer(text("end."))).install(self)
+        reply = self.provider().ask("Be Veyra.", "Very long")
+        self.assertEqual(reply.text, "".join(f"{n} " for n in range(12)) + "end.")
+        self.assertEqual(len(network.seen), 13)
 
     def test_invalid_calls_and_errors_are_plain(self):
         Network(answer(call(["ls"], name="python"))).install(self)

@@ -43,7 +43,7 @@ class ConversationTest(unittest.TestCase):
     def run_command(self, command, cwd):
         self.ran.append(command)
         return CommandResult(command, "output of " + command + " " + self.vault.api_key("openai") if
-                             self.vault.api_key("openai") else "output of " + command, "", 0, None)
+                             self.vault.api_key("openai") else "output of " + command, "", 0)
 
     def say(self, text, approval_id=None):
         self.conversation.handle(text, approval_id)
@@ -582,7 +582,7 @@ class Stopping(ConversationTest):
 
         def run_command(command, cwd):
             job.cancel()  # The owner stops while the first command runs.
-            return CommandResult(command, "partial", "", None, None, stopped=True)
+            return CommandResult(command, "partial", "", None, stopped=True)
         self.conversation.run_command = run_command
         with scope(job):
             self.approve()

@@ -79,7 +79,7 @@ Never read, print or copy anything under `state/secrets/`.
 | `vault.py` | `Vault`: secrets in `state/secrets/vault.db`, API keys, redaction of keys from text. |
 | `conversation.py` | `Conversation`: what Veyra does with each message: setup phrases, choosing a service, sign-in, approvals, running commands, asking the model. |
 | `intents.py` | `parse_intent(text)`: recognises setup phrases such as "Use my Claude subscription" without a model. |
-| `commands.py` | `run_command(command)`: runs one approved shell command from the repository root. |
+| `commands.py` | `run_command(command)`: runs one approved shell command from the repository root, with no time limit and its whole output. |
 | `cancellation.py` | Stopping the message being handled: blocking work registers how to end itself (kill a process group, shut down a socket), and `Cancelled` is raised where it was waiting. |
 | `release_notes.py` | Validates `release_notes.json`, shown once each new version is ready. |
 | `server.py` | The HTTP server on `VEYRA_WEB_PORT`: host and origin checks, sign-in, pages, JSON API, update monitor injection. |
@@ -103,7 +103,7 @@ provider.forget()                           # drop the conversation's context
   The sign-in's loopback callback finishes it on the computer running Veyra; from another device the
   owner pastes the callback's address, which must carry this sign-in's port and state.
 - `responses.py`: the OpenAI Responses API, used by the ChatGPT plan and the OpenAI API.
-- `anthropic_api.py`: the Anthropic Messages API.
+- `anthropic_api.py`: the Anthropic Messages API, streamed, allowing each model's own output maximum (from the Models API).
 - `gemini_api.py`: the Gemini API (`generateContent`, `GEMINI_API_KEY`), replaying model turns exactly
   so their thought signatures survive.
 - `claude_code.py`: the Claude subscription through the official Claude Code client.
@@ -127,7 +127,7 @@ provider.forget()                           # drop the conversation's context
   `VEYRA_AGY_BIN` point at another copy instead.
 - `web_search.py`: reads each service's own search records into a `Search` (searches, failures,
   sources, and Google Search suggestions).
-- `http.py`: small JSON, streaming and server-sent-event helpers over `urllib`.
+- `http.py`: small JSON, streaming and server-sent-event helpers over `urllib`. A model request waits as long as the service takes; TCP keepalive notices a dead connection.
 
 Each provider keeps its own conversation history and only adds to it after a reply succeeds. Errors
 are `ProviderError`; `sign_in_required=True` means the subscription needs signing in again.

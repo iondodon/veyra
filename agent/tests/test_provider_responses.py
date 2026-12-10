@@ -43,7 +43,7 @@ def stream(*events):
 
 
 def ran(command, stdout="", exit_code=0):
-    return CommandResult(command=command, stdout=stdout, stderr="", exit_code=exit_code, timed_out_after=None)
+    return CommandResult(command=command, stdout=stdout, stderr="", exit_code=exit_code)
 
 
 class ChatGPTPlanTests(unittest.TestCase):

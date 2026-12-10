@@ -40,8 +40,6 @@ OTHER_TOOL = "Gemini tried to use a tool that Veyra doesn't allow, so Veyra stop
 QUOTA = re.compile(r"quota|usage limit|rate limit|resource.exhausted", re.IGNORECASE)
 RESETS = re.compile(r"\bresets in ((?:\d+[hms]){1,3})\b", re.IGNORECASE)
 SIGN_IN_SECONDS = 15 * 60
-MAX_COMMANDS = 32
-MAX_COMMAND_LENGTH = 20000
 AGENT = "veyra"
 REPLY_TOOL = "finish"         # how the CLI returns structured output
 SEARCH_TOOL = "search_web"
@@ -398,9 +396,8 @@ class GeminiPlan(Conversation):
         reply = result.get("structured_output")
         text = reply.get("text") if isinstance(reply, dict) else None
         commands = reply.get("commands") if isinstance(reply, dict) else None
-        if (not isinstance(text, str) or not isinstance(commands, list) or len(commands) > MAX_COMMANDS
-                or any(not isinstance(command, str) or not command.strip() or len(command) > MAX_COMMAND_LENGTH
-                       for command in commands)):
+        if (not isinstance(text, str) or not isinstance(commands, list)
+                or any(not isinstance(command, str) or not command.strip() for command in commands)):
             raise ProviderError(REQUEST_FAILED)
         call_id = uuid.uuid4().hex if commands else None
         items = [{"role": "assistant", "content": {"text": text, "commands": commands, "call_id": call_id}}]

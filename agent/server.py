@@ -26,7 +26,8 @@ WEB = Path(__file__).resolve().parent / "web"
 TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
 CSP = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
-MAX_BODY = 100000
+MAX_BODY = 100000      # any request but a signed-in browser's chat message
+UNLIMITED = {"/api/messages"}  # a chat message can be as long as the owner likes
 REFUSED = object()
 # What a browser may open before it signs in. Setting the password is open only while none exists.
 OPEN = {"/sign-in", "/sign-in.js", "/chat.css", "/updates.js", "/veyra-icon.svg",
@@ -196,7 +197,8 @@ def handler(web):
             refused = self.refusal("POST", path)
             # Read the body before answering, so the browser hears the answer instead of a reset.
             # A refused request's body is only read up to the size any request may have.
-            body = self.read_body(drain=refused is None)
+            limit = None if refused is None and path in UNLIMITED else MAX_BODY
+            body = self.read_body(drain=refused is None, limit=limit)
             if refused:
                 return self.respond(refused[0], {"error": refused[1]})
             accounts = {"/api/sign-in": self.sign_in, "/api/sign-out": self.sign_out, PASSWORD: self.set_password}
@@ -204,7 +206,7 @@ def handler(web):
                        "/api/sign-in-code": app.sign_in_code, "/api/web-search": app.set_web_search}
             if path not in accounts and path not in actions:
                 return self.respond(404, {"error": "Page not found."})
-            payload = self.json_body(body)
+            payload = self.json_body(body, limit)
             if payload is REFUSED:
                 return
             if path in accounts:
@@ -230,8 +232,9 @@ def handler(web):
 
         # Request bodies ------------------------------------------------------------------
 
-        def read_body(self, drain=True):
-            """Up to MAX_BODY + 1 bytes of the body; None without a length.
+        def read_body(self, drain=True, limit=MAX_BODY):
+            """Up to ``limit`` + 1 bytes of the body (all of it when ``limit`` is None); None without
+            a length.
 
             With ``drain`` the rest is read and dropped; without it, a longer body closes the connection.
             """
@@ -243,25 +246,29 @@ def handler(web):
             except ValueError:
                 self.close_connection = True
                 return None
-            kept = b""
+            kept = []
+            size = 0
             while remaining > 0:
-                if not drain and len(kept) > MAX_BODY:
+                if not drain and limit is not None and size > limit:
                     self.close_connection = True
                     break
-                chunk = self.rfile.read(min(remaining, 65536))
+                chunk = self.rfile.read(min(remaining, 1 << 20))
                 if not chunk:
                     break
                 remaining -= len(chunk)
-                kept += chunk[:MAX_BODY + 1 - len(kept)]
-            return kept
+                if limit is not None:
+                    chunk = chunk[:limit + 1 - size]
+                kept.append(chunk)
+                size += len(chunk)
+            return b"".join(kept)
 
-        def json_body(self, body):
+        def json_body(self, body, limit=MAX_BODY):
             """The request's JSON, or REFUSED after answering with the reason."""
             if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
                 return self.refuse(415, "Send JSON.")
             if body is None:
                 return self.refuse(400, "Use Content-Length.")
-            if not 0 < len(body) <= MAX_BODY:
+            if not body or (limit is not None and len(body) > limit):
                 return self.refuse(413, "Message is too large.")
             try:
                 return json.loads(body)

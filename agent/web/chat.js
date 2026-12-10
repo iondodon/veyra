@@ -124,7 +124,7 @@ function searchSources(search) {
     box.append(list);
   }
   const suggestions = (Array.isArray(search.suggestions) ? search.suggestions : [])
-    .filter(query => typeof query === "string" && query.trim()).slice(0, 5);
+    .filter(query => typeof query === "string" && query.trim());
   if (suggestions.length) {
     // Google's terms: a reply grounded in Google Search is shown with its Search suggestions.
     const row = element("div", "suggestions");

@@ -27,12 +27,8 @@ DEFAULT_MODEL = "sonnet"
 LOGIN_HELP = "Choose Continue with Claude to sign in with your Claude subscription."
 REQUEST_FAILED = ("Claude couldn't complete that request. Check your subscription access and usage "
                   "limits, or try signing in again. API billing was not used.")
-MAX_COMMANDS = 32
-MAX_COMMAND_LENGTH = 20000
-# Each search and the final structured reply take a step of Claude Code's loop.
-STEPS = {False: 3, True: 10}                     # by whether web search is on
-OUT_OF_STEPS = ("Claude used all {steps} of its steps before finishing its reply, so Veyra stopped the "
-                "request. Try a narrower question or a smaller step. API billing was not used.")
+# Veyra sets no limits of its own on a reply: no --max-turns (Claude Code then has no step limit),
+# and any number of commands of any length. Claude Code's own defaults and the plan's limits apply.
 
 # Never pass API keys, OAuth token overrides, custom endpoints, cloud billing switches or
 # settings helpers into the subscription client.
@@ -268,12 +264,11 @@ class ClaudeSubscription(Conversation):
 
     def _send(self, instructions, history, search):
         self.client.require_signed_in()
-        steps = STEPS[bool(search)]
         args = ["--restricted", "--print", "--output-format", "stream-json", "--verbose",
                 "--json-schema", json.dumps(REPLY_SCHEMA), "--tools", "WebSearch" if search else "",
                 *(["--allowedTools", "WebSearch"] if search else []),
                 "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--permission-mode", "dontAsk",
-                "--no-session-persistence", "--max-turns", str(steps), "--model", self._requested,
+                "--no-session-persistence", "--model", self._requested,
                 "--system-prompt", instructions + SYSTEM_SUFFIX.format(tools=TOOLS_NOTE[bool(search)])]
         try:
             result = self.client.run(args, timeout=None,
@@ -286,15 +281,12 @@ class ClaudeSubscription(Conversation):
             if not all(isinstance(event, dict) for event in events):
                 raise ValueError()
             payload = next(event for event in reversed(events) if event.get("type") == "result")
-            if payload.get("subtype") == "error_max_turns":
-                raise ProviderError(OUT_OF_STEPS.format(steps=steps))
             if result.returncode != 0 or payload.get("is_error"):
                 raise ValueError()
             reply = payload["structured_output"]
             text, commands = reply["text"], reply["commands"]
-            if (not isinstance(text, str) or not isinstance(commands, list) or len(commands) > MAX_COMMANDS
-                    or any(not isinstance(command, str) or not command.strip() or len(command) > MAX_COMMAND_LENGTH
-                           for command in commands)):
+            if (not isinstance(text, str) or not isinstance(commands, list)
+                    or any(not isinstance(command, str) or not command.strip() for command in commands)):
                 raise ValueError()
         except (ValueError, KeyError, TypeError, AttributeError, StopIteration):
             raise ProviderError(REQUEST_FAILED) from None

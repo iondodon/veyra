@@ -48,9 +48,15 @@ web itself, and the sources appear under the reply. The OpenAI, Anthropic and Ge
 separately. Replies grounded in Google Search also show Google's search suggestions. Turn it off with
 the **Web search** switch in Settings, or with `/search off`.
 
-Replies have no time limit. While Veyra works, **Stop** replaces **Send** and ends the request at once:
-the model request or the running command stops, nothing more runs for it, and the model never sees the
-stopped reply or command output.
+Veyra puts no limits of its own on a reply: no time limit, no length limit beyond each model's own
+maximum, no cap on steps, searches, sources or proposed commands, and no limit on how long a message
+you send can be. Commands run until they finish and their whole output is shown, so a command that
+never ends (a server, say) keeps the reply running until you stop it. Only the services' own limits
+apply: each model's maximum, and your plan's or API account's usage limits.
+
+While Veyra works, **Stop** replaces **Send** and ends the request at once: the model request or the
+running command stops, nothing more runs for it, and the model never sees the stopped reply or command
+output.
 
 ## Signing in
 

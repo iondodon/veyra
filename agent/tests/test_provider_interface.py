@@ -114,7 +114,7 @@ class Scripted(Conversation):
 
 
 def exited(command, code=0):
-    return CommandResult(command=command, stdout="out", stderr="err", exit_code=code, timed_out_after=None)
+    return CommandResult(command=command, stdout="out", stderr="err", exit_code=code)
 
 
 class ConversationTests(unittest.TestCase):
@@ -125,15 +125,15 @@ class ConversationTests(unittest.TestCase):
         )
         reply = provider.ask("rules", "Where?")
         self.assertEqual((reply.text, reply.commands), ("Checking.", ["pwd", "ls", "id"]))
-        timed_out = CommandResult(command="id", stdout="", stderr="", exit_code=None, timed_out_after=120)
-        reply = provider.report("rules", [exited("pwd"), exited("ls", 2), timed_out])
+        stopped = CommandResult(command="id", stdout="", stderr="", exit_code=None, stopped=True)
+        reply = provider.report("rules", [exited("pwd"), exited("ls", 2), stopped])
         self.assertEqual((reply.text, reply.commands), ("Done.", []))
         self.assertEqual(provider.sent[1], [
             ("user", "Where?"), ("assistant", "plan"),
             ("results", [
                 ("c1", [{"command": "pwd", "stdout": "out", "stderr": "err", "outcome": {"type": "exit", "exit_code": 0}},
                         {"command": "ls", "stdout": "out", "stderr": "err", "outcome": {"type": "exit", "exit_code": 2}}]),
-                ("c2", [{"command": "id", "stdout": "", "stderr": "", "outcome": {"type": "timeout", "seconds": 120}}]),
+                ("c2", [{"command": "id", "stdout": "", "stderr": "", "outcome": {"type": "stopped"}}]),
             ]),
         ])
 
@@ -240,6 +240,24 @@ class ErrorTests(unittest.TestCase):
         self.assertIn("req_1", str(error))
         self.assertNotIn("<script>", str(error))
         self.assertIn("API key", str(providers.api_error("The Anthropic API", "authentication_error", 401)))
+
+
+
+class SearchTests(unittest.TestCase):
+    def test_every_source_and_suggestion_is_kept_whole(self):
+        found = Search(searches=1)
+        title, long_address = "A title " * 60, "https://example.com/" + "a" * 5000
+        for n in range(50):
+            found.add(f"https://example.com/{n}", title)
+        found.add(long_address)
+        found.add("javascript:alert(1)")  # still only plain web addresses
+        for n in range(8):
+            found.suggest(f"query {n} " + "q" * 300)
+        self.assertEqual(len(found.sources), 51)
+        self.assertEqual(found.sources[0]["title"], title.strip())
+        self.assertEqual(found.sources[-1]["url"], long_address)
+        self.assertEqual(len(found.suggestions), 8)
+        self.assertTrue(found.suggestions[0].endswith("q" * 300))
 
 
 if __name__ == "__main__":

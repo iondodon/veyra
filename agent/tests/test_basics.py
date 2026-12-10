@@ -1,5 +1,6 @@
 """Intents, storage, release notes and commands."""
 
+import inspect
 import json
 import os
 from pathlib import Path
@@ -166,17 +167,10 @@ class Commands(unittest.TestCase):
         self.assertEqual((result.stdout, result.stderr, result.exit_code), ("\\xffok", "err\\xfe", 3))
         self.assertTrue(commands.describe(result).endswith("Exit code 3."))
 
-    def test_timeouts_keep_partial_output(self):
-        result = commands.run_command("echo started; sleep 5", cwd="/", timeout=1)
-        self.assertIsNone(result.exit_code)
-        self.assertEqual(result.timed_out_after, 1)
-        self.assertEqual(commands.describe(result), "started\nTimed out after 1 seconds.")
-
-    def test_timeouts_end_what_the_command_started(self):
-        with tempfile.TemporaryDirectory() as directory:
-            commands.run_command("(sleep 2; touch survived) & sleep 5", cwd=directory, timeout=1)
-            time.sleep(2.5)
-            self.assertFalse((Path(directory) / "survived").exists())
+    def test_commands_have_no_time_limit(self):
+        self.assertNotIn("timeout", inspect.signature(commands.run_command).parameters)
+        result = commands.run_command("sleep 1.5; echo finished", cwd="/")
+        self.assertEqual((result.stdout, result.exit_code, result.stopped), ("finished\n", 0, False))
 
     def test_stop_kills_a_running_command_and_keeps_its_output(self):
         job = Cancellation()
@@ -199,9 +193,10 @@ class Commands(unittest.TestCase):
                 commands.run_command("touch ran", cwd=directory)
             self.assertFalse((Path(directory) / "ran").exists())
 
-    def test_long_output_is_truncated_for_display(self):
-        result = commands.CommandResult("x", "a" * 70000, "", 0, None)
-        self.assertIn("[Output truncated]", commands.describe(result))
+    def test_long_output_is_shown_whole(self):
+        result = commands.run_command("head -c 300000 /dev/zero | tr '\\0' a", cwd="/")
+        self.assertEqual(result.stdout, "a" * 300000)
+        self.assertEqual(commands.describe(result), "a" * 300000 + "\nExit code 0.")
 
 
 if __name__ == "__main__":

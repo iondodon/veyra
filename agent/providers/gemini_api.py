@@ -15,8 +15,6 @@ from . import Call, Conversation, ProviderError, Turn, api_error, http, valid_co
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DEFAULT_MODEL = "gemini-4-hydrogen"
 MODEL_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
-TIMEOUT = 1200            # Google asks clients to allow at least 20 minutes per call
-MAX_CONTINUATIONS = 4     # a reply longer than one response's output limit continues this often
 DECLINED = "Gemini declined this request."
 BLOCKED = {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION", "IMAGE_SAFETY"}
 FAILED = {"MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "TOO_MANY_TOOL_CALLS", "MISSING_THOUGHT_SIGNATURE",
@@ -79,7 +77,7 @@ class GeminiAPI(Conversation):
         if search:  # Google Search and Veyra's function in one request.
             body["toolConfig"] = {"includeServerSideToolInvocations": True}
         parts, found = [], web_search.Search()
-        for continuation in range(MAX_CONTINUATIONS + 1):
+        while True:  # A reply longer than one response's output continues until it is complete.
             data = self._post(body)
             blocked = (data.get("promptFeedback") or {}).get("blockReason")
             candidates = data.get("candidates") if isinstance(data.get("candidates"), list) else []
@@ -102,8 +100,6 @@ class GeminiAPI(Conversation):
             token = data.get("continuationToken")
             if reason != "CONTINUATION" or not isinstance(token, str) or not token:
                 break
-            if continuation == MAX_CONTINUATIONS:
-                raise ProviderError("Gemini's reply was too long to finish. Ask for a shorter answer or a smaller step.")
             body = {**body, "continuationToken": token}
         if reason in FAILED:
             raise ProviderError(f"Gemini couldn't finish that reply ({reason}); no commands were executed. Try again.")
@@ -130,7 +126,7 @@ class GeminiAPI(Conversation):
         """One request; the response as JSON."""
         try:
             response = http.request("POST", URL.format(model=self.model), headers={"x-goog-api-key": self._key()},
-                                    json_body=body, timeout=TIMEOUT, retries=2)
+                                    json_body=body, timeout=None, retries=2)
             data = response.json()
         except http.Unreachable:
             raise ProviderError("Couldn't reach the Gemini API. Check the network connection and try again.") from None

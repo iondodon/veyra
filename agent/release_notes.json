@@ -1,6 +1,6 @@
 {
-  "summary": "Veyra now runs on macOS as well as Linux, and on Windows inside WSL. It needs Python 3.10 or newer.",
-  "instructions": "Nothing changes here unless this computer's python3 is older than 3.10. Then Veyra stops at startup and says which version it found: install 3.10 or newer and start the supervisor again. On a Mac, macOS's own python3 is too old: install Python from python.org or Homebrew, then start Veyra as usual. Claude and Gemini sign-ins stay apart from your own Claude Code and Antigravity there too, and no sign-in link opens in the Mac's browser. On Windows, install WSL with wsl --install and run Veyra inside Ubuntu. The README's Start section has the steps for both.",
+  "summary": "Veyra no longer limits replies on its own: no time limit on commands, whole command output, any message length, and no caps on steps, searches, sources or commands.",
+  "instructions": "Nothing to set up. Commands now run until they finish, so a command that never ends, such as a server, keeps the reply going until you press Stop. Long command output appears in full. With the Anthropic API, replies can be as long as the model allows and stream in, so long answers no longer time out. Only each model's own maximum and your plan's or account's usage limits still apply.",
   "links": [
     {
       "label": "Chat",

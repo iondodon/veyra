@@ -34,7 +34,6 @@ from vault import API_KEY_NAMES, Vault, VaultError
 AGENT = Path(__file__).resolve().parent
 ROOT = AGENT.parent
 PROMPT = AGENT / "initial_prompt.md"
-MAX_MESSAGE = 20000
 DEFAULT_WEB_PORT = 8397
 
 
@@ -142,8 +141,8 @@ class App:
         if not isinstance(payload, dict):
             return 400, {"error": "Send a chat message."}
         text = payload.get("text")
-        if not isinstance(text, str) or not text.strip() or len(text) > MAX_MESSAGE:
-            return 400, {"error": "Enter a message of 1–20,000 characters."}
+        if not isinstance(text, str) or not text.strip():
+            return 400, {"error": "Enter a message."}
         text = text.strip()
         if self.vault.contains_secret(text):
             return 400, {"error": "Use the private API key form to save keys securely.", "open_api_keys": True}

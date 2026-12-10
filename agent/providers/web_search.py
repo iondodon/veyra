@@ -3,19 +3,14 @@
 Each service reports its searches differently. These readers turn the reports into one Search:
 how many searches ran, how many failed, and the pages behind the reply. Only the service's own
 search records count; a reply that merely mentions a link was not searched. Pages come from the
-open web, so a source is kept only as a plain http(s) address and a short one-line title.
+open web, so a source is kept only as a plain http(s) address and a one-line title. Every source
+and suggestion the service reports is kept, however many.
 """
 
 from dataclasses import dataclass, field
 import json
 import re
 from urllib.parse import urlsplit
-
-MAX_SOURCES = 20
-MAX_TITLE = 160
-MAX_URL = 2000
-MAX_SUGGESTIONS = 5      # Google's limit for Search suggestions shown with one grounded reply
-MAX_QUERY = 200
 
 
 @dataclass
@@ -28,16 +23,16 @@ class Search:
     suggestions: list = field(default_factory=list)
 
     def add(self, url, title=None):
-        if len(self.sources) >= MAX_SOURCES or not safe_url(url):
+        if not safe_url(url):
             return
         if any(source["url"] == url for source in self.sources):
             return
-        label = " ".join(title.split())[:MAX_TITLE] if isinstance(title, str) else ""
+        label = " ".join(title.split()) if isinstance(title, str) else ""
         self.sources.append({"title": label or urlsplit(url).hostname, "url": url})
 
     def suggest(self, query):
-        query = " ".join(query.split())[:MAX_QUERY] if isinstance(query, str) else ""
-        if query and query not in self.suggestions and len(self.suggestions) < MAX_SUGGESTIONS:
+        query = " ".join(query.split()) if isinstance(query, str) else ""
+        if query and query not in self.suggestions:
             self.suggestions.append(query)
 
     def event(self):
@@ -51,7 +46,7 @@ class Search:
 
 
 def safe_url(url):
-    if not isinstance(url, str) or len(url) > MAX_URL or re.search(r"[\s\x00-\x1f\x7f]", url):
+    if not isinstance(url, str) or re.search(r"[\s\x00-\x1f\x7f]", url):
         return False
     try:
         parts = urlsplit(url)

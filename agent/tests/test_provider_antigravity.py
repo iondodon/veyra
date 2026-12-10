@@ -90,7 +90,7 @@ def searched(query, state="DONE"):
 
 
 def ran(command, stdout=""):
-    return CommandResult(command=command, stdout=stdout, stderr="", exit_code=0, timed_out_after=None)
+    return CommandResult(command=command, stdout=stdout, stderr="", exit_code=0)
 
 
 class AntigravityTests(unittest.TestCase):

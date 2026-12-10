@@ -7,12 +7,17 @@ parsed defensively so a bad reply never raises anything but ``Unreachable`` or `
 Each connection's socket is registered with the request being handled (``cancellation``), so
 when the owner stops the request, a wait for the reply or a stream ends at once and raises
 ``Cancelled`` instead.
+
+A model's reply has no time or size limit here: ``timeout=None`` waits as long as the service
+takes, and bodies and events are read whole. TCP keepalive still notices a connection that died
+(the network went away), so a broken request fails instead of waiting forever.
 """
 
 import http.client
 from http.client import HTTPException
 import json
 import random
+import socket
 import ssl
 import urllib.error
 import urllib.parse
@@ -20,8 +25,8 @@ import urllib.request
 
 from cancellation import Cancelled, current, shut_down
 
-MAX_BODY = 32 * 1024 * 1024
 MAX_RETRY_AFTER = 60
+KEEPALIVE = {"TCP_KEEPIDLE": 60, "TCP_KEEPALIVE": 60, "TCP_KEEPINTVL": 15, "TCP_KEEPCNT": 4}  # about 2 minutes
 
 
 class Unreachable(Exception):
@@ -42,15 +47,28 @@ def _broken():
     return Cancelled() if current().cancelled else Unreachable()
 
 
+def keep_alive(sock):
+    """Probe an idle connection, so one whose network went away fails instead of hanging."""
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for name, value in KEEPALIVE.items():  # Linux names the idle time TCP_KEEPIDLE, macOS TCP_KEEPALIVE.
+        if hasattr(socket, name):
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
+            except OSError:
+                pass
+
+
 class _StoppableHTTP(http.client.HTTPConnection):
     def connect(self):
         super().connect()
+        keep_alive(self.sock)
         current().watch(shut_down(self.sock))
 
 
 class _StoppableHTTPS(http.client.HTTPSConnection):
     def connect(self):
         super().connect()
+        keep_alive(self.sock)
         current().watch(shut_down(self.sock))
 
 
@@ -104,7 +122,7 @@ class Response:
         """The body as a JSON object, or {} when it is anything else."""
         if self._data is None:
             try:
-                body = self._raw.read(MAX_BODY)
+                body = self._raw.read()
             except (OSError, HTTPException, ValueError):
                 raise _broken() from None
             finally:
@@ -123,7 +141,7 @@ class Response:
         try:
             while True:
                 try:
-                    line = self._raw.readline(MAX_BODY)
+                    line = self._raw.readline()
                 except (OSError, HTTPException, ValueError):
                     raise _broken() from None
                 if not line:
@@ -192,6 +210,8 @@ def _event(data):
 def request(method, url, *, headers=None, json_body=None, form=None, timeout=30, retries=0):
     """Send one request and return its Response, whatever the status.
 
+    ``timeout`` is how long a connection may stay silent, in seconds; None waits as long as the
+    service takes (a model's reply).
     ``retries`` repeats a request that got no response or a 408, 409, 429 or 5xx status, waiting
     as the server asks (up to a minute) or with exponential backoff. Raises ``Cancelled`` once the
     owner stops the request.

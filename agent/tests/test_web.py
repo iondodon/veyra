@@ -58,7 +58,7 @@ class WebTest(unittest.TestCase):
 
     def run_command(self, command, cwd):
         self.ran.append(command)
-        return CommandResult(command, "", "", 0, None)
+        return CommandResult(command, "", "", 0)
 
     def stop(self):
         self.app.stop()
@@ -125,7 +125,6 @@ class Chat(WebTest):
 
     def test_invalid_messages_and_paths_are_refused(self):
         self.assertEqual(self.say("")[0], 400)
-        self.assertEqual(self.say("x" * 20001)[0], 400)
         self.assertEqual(self.request("POST", "/api/messages", body=None, headers={"Content-Type": "text/plain"})[0], 415)
         self.assertEqual(self.request("GET", "/api/events?after=nope")[0], 400)
         self.assertEqual(self.request("GET", "/missing")[0], 404)
@@ -333,9 +332,13 @@ class Clients(WebTest):
         wait_for(lambda: self.app.ready)
         self.assertEqual(self.request("GET", "/api/version")[0], 200)
 
+    def test_a_chat_message_can_be_any_length(self):
+        text = "x" * 3_000_000
+        self.assertEqual(self.say(text)[0], 202)
+        wait_for(lambda: text in [event["text"] for event in self.events()["events"]])
+
     def test_large_refused_bodies_still_get_an_answer(self):
         big = {"text": "x" * 400_000}
-        self.assertEqual(self.request("POST", "/api/messages", big)[0], 413)
         self.assertEqual(self.request("POST", "/api/nothing", big)[0], 404)
         self.assertEqual(self.request("POST", "/api/keys", big)[0], 413)
         # A refused body is read only up to the largest any request may have; past that the connection
