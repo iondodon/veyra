@@ -29,9 +29,10 @@ import time
 import cancellation
 from cancellation import Cancellation
 from conversation import Conversation, NAMES
-from intents import approval_answer
+from intents import approval_answer, parse_intent
+from pictures import Pictures, encoded
 import providers
-from providers import streaming
+from providers import ProviderError, streaming
 from release_notes import load_notes
 from store import PAGE_SIZE, Store
 from vault import API_KEY_NAMES, Vault, VaultError
@@ -59,12 +60,33 @@ def load_instructions(commit):
     return PROMPT.read_text(encoding="utf-8").replace("{{COMMIT_ID}}", commit or "unknown")
 
 
+TITLE_LENGTH = 80
+
+
+def shorten(text, length):
+    """``text`` on one line, cut at a word to at most ``length`` characters."""
+    line = " ".join(text.split())
+    if len(line) <= length:
+        return line
+    cut = line[:length - 1].rsplit(" ", 1)[0] if " " in line[:length - 1] else line[:length - 1]
+    return cut.rstrip(" ,.;:") + "…"
+
+
+def title_for(text):
+    """A chat's title from its first question; empty for messages that only steer Veyra (choosing a
+    service, signing in, answering a command request), so the next real question names the chat."""
+    if text.startswith("/") or parse_intent(text)[0] is not None:
+        return ""
+    return shorten(text, TITLE_LENGTH)
+
+
 class App:
     def __init__(self, root=ROOT, env=None, **conversation_options):
         root = Path(root)
         state = root / "state"
         env = os.environ if env is None else env
         self.store = Store(state / "veyra.db")
+        self.pictures = Pictures(state / "chat-images")
         self.vault = Vault(state / "secrets", env=env)
         self.commit = running_commit(root)
         self.notes = load_notes(root / "agent/release_notes.json")
@@ -117,7 +139,8 @@ class App:
                 self.use_chat(self.store.create_chat())
             chat = self.active_chat
         entry = self.store.append(chat, {"role": role, "kind": kind, "text": hide(str(text)),
-                                         **{name: hide(value) for name, value in fields.items()}})
+                                         **{name: hide(value) for name, value in fields.items()},
+                                         "at": round(time.time(), 3)})
         if role != "user" and self.draft and self.draft["chat"] == chat:
             self.draft = None
         self.touch()
@@ -185,12 +208,15 @@ class App:
                 "session_id": self.session_id, "ui_version": self.session_id, "commit": self.commit}
 
     def events(self, after, chat=None, wait=False, seen=None):
-        """A chat's entries after ``after`` (the active chat unless named), with the status.
+        """A chat's entries after ``after`` (the active chat unless named; none for chat 0), with the status.
         ``wait`` first waits up to WAIT_SECONDS for news after ``seen``, the version the page has."""
         if wait and seen is not None:
             with self.news:
                 self.news.wait_for(lambda: self.version != seen, timeout=WAIT_SECONDS)
         chat = self.active_chat if chat is None else chat
+        if chat == 0:  # A new chat that has no entries yet: only the status.
+            return 200, {"events": [], "cursor": after, "has_more": False, "chat": None, "editable": [],
+                         "status": self.status()}
         found = self.store.chat(chat) if chat is not None else None
         if chat is not None and found is None:
             return 404, {"error": "That chat no longer exists."}
@@ -224,7 +250,7 @@ class App:
         title = payload.get("title")
         if not isinstance(title, str) or not " ".join(title.split()):
             return 400, {"error": "Enter a name for the chat."}
-        self.store.rename_chat(chat, " ".join(title.split()))
+        self.store.rename_chat(chat, shorten(title, 200))
         self.touch()
         return 200, {"ok": True}
 
@@ -237,7 +263,11 @@ class App:
                 return 409, {"error": "Veyra is working in this chat. Stop it first, then delete the chat."}
             if self.conversation.status["approval_chat"] == chat:
                 return 409, {"error": "A command request waits in this chat. Answer it first, then delete the chat."}
+            pictures = self.store.pictures(chat)
             self.store.delete_chat(chat)
+            for picture in pictures:
+                if not self.store.names_picture(picture):
+                    self.pictures.remove(picture)
             if self.active_chat == chat:
                 self.active_chat = None
                 self.store.delete_setting(ACTIVE_CHAT)
@@ -251,8 +281,12 @@ class App:
     def submit(self, payload):
         if not isinstance(payload, dict):
             return 400, {"error": "Send a chat message."}
-        text = payload.get("text")
-        if not isinstance(text, str) or not text.strip():
+        text = payload.get("text", "")
+        try:
+            images = self.pictures.read(payload["images"]) if payload.get("images") is not None else []
+        except ValueError as error:
+            return 400, {"error": str(error)}
+        if not isinstance(text, str) or not (text.strip() or images):
             return 400, {"error": "Enter a message."}
         text = text.strip()
         if self.vault.contains_secret(text):
@@ -292,18 +326,26 @@ class App:
                 question = self.store.event(chat, replace)
                 if not question or question.get("role") != "user" or replace not in self.editable(chat):
                     return 409, {"error": "That message can't be changed any more."}
+                if not images:  # An edit or a new reply keeps the question's images.
+                    images = [found for image in question.get("images") or []
+                              if isinstance(image, dict) and (found := self.pictures.load(image.get("id")))]
+            if images and not (self.conversation.status.get("images") or not self.conversation.status["connected"]):
+                return 409, {"error": "This service can't read images. Send the message without them, or "
+                                      "choose ChatGPT, or the OpenAI, Anthropic or Gemini API."}
+            kept = [{"id": self.pictures.save(kind, raw), "type": kind} for kind, raw in images]
             if new or chat is None:
-                chat = self.store.create_chat(" ".join(text.split()))
-            elif not (self.store.chat(chat) or {}).get("title"):
-                self.store.rename_chat(chat, " ".join(text.split()))
+                chat = self.store.create_chat(title_for(text))
+            elif not (self.store.chat(chat) or {}).get("title") and title_for(text):
+                self.store.rename_chat(chat, title_for(text))
             self.use_chat(chat)
             if replace is not None:
                 self.store.hide_from(chat, replace)
                 self.post("", role="system", kind="rewind", chat=chat, start=replace)
             self.busy, self.job, self.started = True, Cancellation(), time.monotonic()
             self.working_chat, self.draft = chat, None
-            entry = self.post(text, role="user", chat=chat)
-            self.inbox.put((self.job, (text, approval_id, chat, entry, replace)))
+            entry = self.post(text, role="user", chat=chat, **({"images": kept} if kept else {}))
+            self.inbox.put((self.job, (text, approval_id, chat, entry, replace,
+                                       [encoded(kind, raw) for kind, raw in images])))
         return 202, {"ok": True, "chat": chat}
 
     def cancel(self, payload):
@@ -345,6 +387,42 @@ class App:
         if problem:
             return 409, {"error": problem}
         return 200, {"ok": True, "web_search": self.conversation.web_search()}
+
+    def picture(self, picture_id):
+        """An image sent with a message, for the page: (status, bytes or answer, media type)."""
+        found = self.pictures.load(picture_id)
+        if found is None:
+            return 404, {"error": "That image no longer exists."}, None
+        kind, raw = found
+        return 200, raw, kind
+
+    def models(self):
+        """The models the service in use offers, for the composer's picker."""
+        try:
+            return 200, self.conversation.models()
+        except ProviderError as error:
+            return 502, {"error": str(error)}
+
+    def set_model(self, payload):
+        """The composer's model picker: every chat uses the model from now on."""
+        model = payload.get("model") if isinstance(payload, dict) else None
+        if not isinstance(model, str) or not model.strip():
+            return 400, {"error": "Choose a model."}
+        with self.lock:
+            if not self.ready:
+                return 503, {"error": "Veyra is starting. Please wait a moment."}
+            if self.busy:
+                return 409, {"error": "Veyra is working. Change the model when it finishes."}
+            try:
+                problem = self.conversation.switch_model(model.strip())
+            except ProviderError as error:
+                return 400, {"error": str(error)}
+            except (OSError, sqlite3.Error):
+                return 500, {"error": "Couldn't save the model. Please try again."}
+        if problem:
+            return 409, {"error": problem}
+        self.touch()
+        return 200, {"ok": True, "model": self.conversation.status["model"]}
 
     def key_settings(self):
         saved = self.vault.saved_api_keys()

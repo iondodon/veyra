@@ -260,9 +260,22 @@ class Conversation:
         self._history = []
         self._waiting = None     # (reply items, calls) whose results haven't been reported
 
-    def ask(self, instructions, text, *, web_search=False):
+    images = False   # whether it reads images sent with a message
+
+    def models(self):
+        """The models this service can switch to, best first; empty when it can't say. May ask the
+        service, so it can take a moment."""
+        return []
+
+    def ask(self, instructions, text, *, web_search=False, images=()):
+        """``images`` are (media type, base64 data) pairs sent with ``text``; only services whose
+        ``images`` is true take them."""
+        if images and not self.images:
+            raise ProviderError("This service can't read images. Send the message without them, or choose "
+                                "ChatGPT, or the OpenAI, Anthropic or Gemini API.")
         self._waiting = None
-        return self._exchange(instructions, self._user_turns(text), web_search)
+        turns = self._user_turns(text, images) if images else self._user_turns(text)
+        return self._exchange(instructions, turns, web_search)
 
     def report(self, instructions, results, *, web_search=False):
         """Send the results of the previous reply's commands, in the order they were proposed."""

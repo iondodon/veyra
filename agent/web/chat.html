@@ -7,69 +7,151 @@
   <title>Veyra</title>
   <link rel="icon" type="image/svg+xml" href="/veyra-icon.svg">
   <link rel="preload" href="/fonts/NotoSerif-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/fonts/NotoSans-Medium.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/NotoSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/chat.css">
+  <script src="/theme.js"></script>
+  <script src="/markdown.js" defer></script>
   <script src="/chat.js" defer></script>
 </head>
 <body class="chat-page">
   <div id="chat-shell">
-  <header class="topbar">
-    <a class="brand" href="/" aria-label="Veyra home"><img class="mark" src="/veyra-icon.svg" alt="" width="28" height="28">Veyra</a>
-    <span id="version" title="The version of Veyra that is running now"></span>
-    <span id="connection" role="status">Connecting…</span>
-  </header>
-  <main id="conversation" aria-label="Conversation">
-    <div class="welcome" id="welcome"><h1>What should we build?</h1><p>Veyra runs on this computer and changes its own code when you ask. Each change becomes a new version, and Veyra asks before it runs a command.</p></div>
-    <div id="messages" role="log" aria-label="Chat messages" aria-live="polite"></div>
-  </main>
-  <footer>
-    <p id="activity" role="status"></p>
-    <form id="composer">
-      <label for="message" class="sr-only">Message Veyra</label>
-      <textarea id="message" rows="1" placeholder="Message Veyra" required></textarea>
-      <button id="send" type="submit" aria-label="Send message" disabled>Send</button>
-      <button id="stop" type="button" hidden>Stop</button>
-    </form>
-    <div class="shortcuts" aria-label="Service and settings">
-      <span id="model-status">No service chosen yet</span>
-      <p class="hint">Enter sends. Shift and Enter add a line.</p>
-      <details class="settings"><summary>Settings</summary><div class="menu" role="group" aria-labelledby="settings-title">
-        <div class="menu-head">
-          <div><p class="menu-title" id="settings-title">Veyra settings</p><p id="settings-status">No service chosen yet</p></div>
-          <button class="menu-close" type="button" aria-label="Close settings"></button>
-        </div>
-        <section class="menu-section" aria-labelledby="settings-service">
-          <h3 id="settings-service">Service</h3>
-          <p>Veyra talks to one service at a time. Subscriptions sign in with your account; APIs are billed to your key.</p>
-          <button type="button" data-provider="chatgpt" data-message="Use my ChatGPT subscription.">ChatGPT subscription<small>Your ChatGPT plan</small></button>
-          <button type="button" data-provider="claude" data-message="Use my Claude subscription.">Claude subscription<small>Your Claude plan, through Claude Code</small></button>
-          <button type="button" data-provider="gemini_plan" data-message="Use my Gemini subscription.">Gemini subscription<small>Your Google account, through the Antigravity CLI</small></button>
-          <button type="button" data-provider="openai" data-message="Use the OpenAI API.">OpenAI API<small>Billed to your OpenAI key</small></button>
-          <button type="button" data-provider="anthropic" data-message="Use the Anthropic API.">Anthropic API<small>Billed to your Anthropic key</small></button>
-          <button type="button" data-provider="gemini_api" data-message="Use the Gemini API.">Gemini API<small>Billed to your Gemini key</small></button>
-        </section>
-        <section class="menu-section" aria-labelledby="settings-search">
-          <h3 id="settings-search">Web search</h3>
-          <p id="web-search-note">Searches through an API service may cost extra. Changing this starts a new conversation with the model.</p>
-          <button id="web-search" type="button" role="switch" aria-checked="true" aria-describedby="web-search-note" disabled>Search the web<small aria-hidden="true">On</small></button>
-          <p id="web-search-wait" hidden></p>
-          <p id="web-search-error" role="alert" hidden></p>
-        </section>
-        <section class="menu-section" aria-labelledby="settings-access">
-          <h3 id="settings-access">Keys and access</h3>
-          <button type="button" data-api-keys>API keys<small>Save OpenAI, Anthropic or Gemini keys for Veyra</small></button>
-          <button id="password-settings" type="button">Change password<small id="password-summary">Every browser signs in with it</small></button>
-          <button id="sign-out" type="button">Sign out<small>Ask for the password in this browser next time</small></button>
-          <p id="access-problem" class="access-problem" role="alert" hidden></p>
-        </section>
-        <section class="menu-section" aria-labelledby="settings-session">
-          <h3 id="settings-session">Session</h3>
-          <button type="button" data-message="Log out.">Disconnect current service<small>Sign out and choose again</small></button>
-        </section>
-      </div></details>
+  <aside id="sidebar" aria-label="Chats">
+    <div class="side-head">
+      <a class="brand" href="/" aria-label="Veyra home"><img class="mark" src="/veyra-icon.svg" alt="" width="28" height="28">Veyra</a>
+      <button id="close-sidebar" class="icon-button i-close" type="button" aria-label="Close the chat list"></button>
     </div>
-  </footer>
+    <button id="new-chat" class="new-chat" type="button">New chat</button>
+    <nav id="chat-list" aria-label="Your chats"><p class="no-chats">Your chats appear here.</p></nav>
+    <div class="side-foot">
+      <button id="open-settings" class="side-settings" type="button" aria-haspopup="dialog">Settings</button>
+      <p id="version" title="The version of Veyra that is running now"></p>
+    </div>
+  </aside>
+  <div id="scrim" hidden></div>
+
+  <div id="main">
+    <header class="topbar">
+      <button id="open-sidebar" class="icon-button i-menu" type="button" aria-label="Open the chat list" aria-controls="sidebar" aria-expanded="false"></button>
+      <h1 id="chat-title">New chat</h1>
+      <span id="connection" role="status">Connecting…</span>
+      <button id="new-chat-top" class="icon-button i-plus" type="button" aria-label="New chat"></button>
+    </header>
+    <main id="conversation" aria-label="Conversation">
+      <section id="welcome" class="welcome" hidden>
+        <h2>What should we build?</h2>
+        <p>Veyra runs on this computer and changes its own code when you ask. Each change becomes a new version, and Veyra asks before it runs a command.</p>
+        <div id="starters" class="starters" hidden>
+          <button type="button" data-starter>What could you change about yourself to help me more?</button>
+          <button type="button" data-starter>How much disk space and memory does this computer have free?</button>
+          <button type="button" data-starter>Summarize what changed in your last three versions.</button>
+          <button type="button" data-starter>How do you keep my API keys and passwords private?</button>
+        </div>
+        <div id="choose-service" class="choose-service" hidden>
+          <p>First, choose the service Veyra thinks with.</p>
+          <div class="setup-actions">
+            <button type="button" data-subscription-start="chatgpt">Continue with ChatGPT</button>
+            <button type="button" data-subscription-start="claude">Continue with Claude</button>
+            <button type="button" data-subscription-start="gemini_plan">Continue with Gemini</button>
+            <button type="button" data-api-keys>Use an API key</button>
+          </div>
+        </div>
+      </section>
+      <div id="messages" role="log" aria-label="Chat messages" aria-live="polite"></div>
+    </main>
+    <footer>
+      <button id="jump" class="jump i-down" type="button" aria-label="Jump to the latest message" hidden></button>
+      <p id="activity" role="status"></p>
+      <form id="composer" novalidate>
+        <div id="attachments" class="attachments" hidden></div>
+        <label for="message" class="sr-only">Message Veyra</label>
+        <textarea id="message" rows="1" placeholder="Message Veyra"></textarea>
+        <div class="composer-row">
+          <button id="attach" class="icon-button i-plus" type="button" aria-label="Add images"></button>
+          <input id="files" type="file" accept="image/*" multiple hidden>
+          <div class="picker">
+            <button id="service-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="service-menu"><span id="service-name">Choose a service</span><small id="service-model"></small></button>
+            <div id="service-menu" class="popover" role="menu" aria-label="Model and service" hidden>
+              <div id="model-choices" class="model-choices" hidden></div>
+              <p class="popover-title">Service</p>
+              <button type="button" role="menuitemradio" aria-checked="false" data-provider="chatgpt" data-message="Use my ChatGPT subscription.">ChatGPT<small>Your ChatGPT plan</small></button>
+              <button type="button" role="menuitemradio" aria-checked="false" data-provider="claude" data-message="Use my Claude subscription.">Claude<small>Your Claude plan, through Claude Code</small></button>
+              <button type="button" role="menuitemradio" aria-checked="false" data-provider="gemini_plan" data-message="Use my Gemini subscription.">Gemini<small>Your Google account, through the Antigravity CLI</small></button>
+              <button type="button" role="menuitemradio" aria-checked="false" data-provider="openai" data-message="Use the OpenAI API.">OpenAI API<small>Billed to your OpenAI key</small></button>
+              <button type="button" role="menuitemradio" aria-checked="false" data-provider="anthropic" data-message="Use the Anthropic API.">Anthropic API<small>Billed to your Anthropic key</small></button>
+              <button type="button" role="menuitemradio" aria-checked="false" data-provider="gemini_api" data-message="Use the Gemini API.">Gemini API<small>Billed to your Gemini key</small></button>
+              <div class="popover-split"></div>
+              <button type="button" role="menuitemcheckbox" aria-checked="true" class="search-switch" data-web-search>Search the web<small>On</small></button>
+            </div>
+          </div>
+          <button id="send" class="send" type="submit" aria-label="Send" disabled></button>
+          <button id="stop" class="stop" type="button" aria-label="Stop" hidden></button>
+        </div>
+      </form>
+      <p class="hint">Enter sends. Shift and Enter add a line.</p>
+    </footer>
   </div>
+  </div>
+
+  <div id="chat-menu" class="popover chat-menu" role="menu" aria-label="Chat" hidden>
+    <button type="button" role="menuitem" data-chat-action="rename">Rename</button>
+    <button type="button" role="menuitem" data-chat-action="delete" class="danger">Delete</button>
+  </div>
+
+  <details class="settings"><summary>Settings</summary><div class="menu" role="group" aria-labelledby="settings-title">
+    <div class="menu-head">
+      <div><p class="menu-title" id="settings-title">Veyra settings</p><p id="settings-status">No service chosen yet</p></div>
+      <button class="menu-close" type="button" aria-label="Close settings"></button>
+    </div>
+    <section class="menu-section" aria-labelledby="settings-service">
+      <h3 id="settings-service">Service</h3>
+      <p>Veyra talks to one service at a time. Subscriptions sign in with your account; APIs are billed to your key.</p>
+      <button type="button" data-provider="chatgpt" data-message="Use my ChatGPT subscription.">ChatGPT subscription<small>Your ChatGPT plan</small></button>
+      <button type="button" data-provider="claude" data-message="Use my Claude subscription.">Claude subscription<small>Your Claude plan, through Claude Code</small></button>
+      <button type="button" data-provider="gemini_plan" data-message="Use my Gemini subscription.">Gemini subscription<small>Your Google account, through the Antigravity CLI</small></button>
+      <button type="button" data-provider="openai" data-message="Use the OpenAI API.">OpenAI API<small>Billed to your OpenAI key</small></button>
+      <button type="button" data-provider="anthropic" data-message="Use the Anthropic API.">Anthropic API<small>Billed to your Anthropic key</small></button>
+      <button type="button" data-provider="gemini_api" data-message="Use the Gemini API.">Gemini API<small>Billed to your Gemini key</small></button>
+    </section>
+    <section class="menu-section" aria-labelledby="settings-search">
+      <h3 id="settings-search">Web search</h3>
+      <p id="web-search-note">Searches through an API service may cost extra. Changing this starts the model fresh in the open chat.</p>
+      <button id="web-search" type="button" role="switch" aria-checked="true" aria-describedby="web-search-note" data-web-search disabled>Search the web<small aria-hidden="true">On</small></button>
+      <p id="web-search-wait" hidden></p>
+      <p id="web-search-error" role="alert" hidden></p>
+    </section>
+    <section class="menu-section" aria-labelledby="settings-look">
+      <h3 id="settings-look">Appearance</h3>
+      <p>Saved in this browser only.</p>
+      <div class="choices" role="radiogroup" aria-labelledby="settings-look">
+        <button type="button" role="radio" data-theme-choice="system">Match this device</button>
+        <button type="button" role="radio" data-theme-choice="light">Light</button>
+        <button type="button" role="radio" data-theme-choice="dark">Dark</button>
+      </div>
+    </section>
+    <section class="menu-section" aria-labelledby="settings-access">
+      <h3 id="settings-access">Keys and access</h3>
+      <button type="button" data-api-keys>API keys<small>Save OpenAI, Anthropic or Gemini keys for Veyra</small></button>
+      <button id="password-settings" type="button">Change password<small id="password-summary">Every browser signs in with it</small></button>
+      <button id="sign-out" type="button">Sign out<small>Ask for the password in this browser next time</small></button>
+      <p id="access-problem" class="access-problem" role="alert" hidden></p>
+    </section>
+    <section class="menu-section" aria-labelledby="settings-session">
+      <h3 id="settings-session">Session</h3>
+      <button type="button" data-message="Log out.">Disconnect current service<small>Sign out and choose again</small></button>
+    </section>
+  </div></details>
+
+  <dialog id="delete-dialog" aria-labelledby="delete-title">
+    <form id="delete-form" class="password-form" method="dialog">
+      <h2 id="delete-title">Delete this chat?</h2>
+      <p id="delete-text">Its messages, images and what the model remembers of it are deleted. This can’t be undone.</p>
+      <p id="delete-status" role="status"></p>
+      <div class="password-actions">
+        <button id="delete-cancel" type="button">Cancel</button>
+        <button id="delete-confirm" class="danger" type="submit">Delete chat</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="password-dialog" aria-labelledby="password-title">
     <form id="password-form" class="password-form">
       <h2 id="password-title">Change password</h2>

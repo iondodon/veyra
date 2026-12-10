@@ -1,6 +1,7 @@
 """Several chats: each keeps its own entries and its own memory with the model, across restarts
 too; questions can be edited or asked again; and pages wait for news instead of polling."""
 
+import base64
 import threading
 import time
 import unittest
@@ -125,8 +126,9 @@ class EditingAndAskingAgain(ChatTest):
         status, _ = self.send("Name a fruit", chat=chat, replace=question)
         self.assertEqual(status, 202)
         self.assertEqual(self.texts(chat), ["", "Name a fruit", "Blue."])  # "" is the rewind marker
-        self.assertEqual(self.chat(chat)["events"][0], {"id": self.chat(chat)["events"][0]["id"], "role": "system",
-                                                        "kind": "rewind", "text": "", "start": question})
+        rewind = self.chat(chat)["events"][0]
+        self.assertEqual({name: rewind[name] for name in ("role", "kind", "start")},
+                         {"role": "system", "kind": "rewind", "start": question})
         # The model forgot both earlier questions.
         self.assertEqual([item[1] for item in self.provider.memory if item[0] == "user"], ["Name a fruit"])
 
@@ -141,6 +143,20 @@ class EditingAndAskingAgain(ChatTest):
         self.assertEqual(self.texts(chat)[-2:], ["Tell me a joke", "Second try."])
         self.assertNotIn("First try.", self.texts(chat))
         self.assertEqual(len([item for item in self.provider.memory if item[0] == "user"]), 1)
+
+    def test_a_question_that_failed_can_be_asked_again(self):
+        self.connect()
+        _, data = self.send("Tell me a joke", chat=None)
+        chat = data["chat"]
+        self.world.replies[:] = [app_module.providers.ProviderError("The service is busy.")]
+        self.send("Another one", chat=chat)
+        failed = self.chat(chat)["events"][-2]
+        self.assertEqual((failed["text"], self.chat(chat)["events"][-1]["kind"]), ("Another one", "error"))
+        self.assertIn(failed["id"], self.chat(chat)["editable"])
+        self.world.replies[:] = [Reply("Here's one.", [])]
+        self.assertEqual(self.send("Another one", chat=chat, replace=failed["id"])[0], 202)
+        self.assertEqual(self.texts(chat)[-2:], ["Another one", "Here's one."])
+        self.assertEqual([item[1] for item in self.provider.memory if item[0] == "user"], ["Tell me a joke", "Another one"])
 
     def test_only_questions_the_model_saw_can_be_replaced(self):
         self.connect()
@@ -200,6 +216,134 @@ class Waiting(ChatTest):
         self.assertGreaterEqual(time.monotonic() - start, 0.25)
         self.assertEqual(answer["status"]["version"], seen)
 
+
+
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f0005000201"
+                    "e2a1a3a20000000049454e44ae426082")
+
+
+def image(raw=PNG, kind="image/png"):
+    return {"type": kind, "data": base64.b64encode(raw).decode()}
+
+
+class Titles(ChatTest):
+    def test_a_chat_is_named_by_its_first_real_question_and_long_names_are_shortened(self):
+        _, data = self.send("Use the OpenAI API.", chat=None)
+        chat = data["chat"]
+        self.assertEqual(self.request("GET", "/api/chats")[1]["chats"][0]["title"], "New chat")
+        self.app.vault.save_api_key("openai", "sk-test-openai-12345678")
+        self.send("Use the OpenAI API.", chat=chat)
+        question = "Please explain " + "very " * 30 + "carefully how the update monitor works"
+        self.send(question, chat=chat)
+        title = self.request("GET", "/api/chats")[1]["chats"][0]["title"]
+        self.assertTrue(title.startswith("Please explain very very"))
+        self.assertTrue(title.endswith("…"))
+        self.assertLessEqual(len(title), 80)
+
+
+class Images(ChatTest):
+    def send_images(self, images, text="What is in this picture?", chat=..., replace=None):
+        body = {"text": text, "images": images}
+        if chat is not ...:
+            body["chat"] = chat
+        if replace is not None:
+            body["replace"] = replace
+        status, data, _ = self.request("POST", "/api/messages", body)
+        if status == 202:
+            wait_for(lambda: not self.app.busy)
+        return status, data
+
+    def test_images_reach_the_model_and_the_page_shows_them(self):
+        self.connect()
+        status, data = self.send_images([image()], chat=None)
+        self.assertEqual(status, 202)
+        question = self.chat(data["chat"])["events"][0]
+        (kept,) = question["images"]
+        self.assertEqual(kept["type"], "image/png")
+        self.assertEqual(self.provider.shown[-1], [("image/png", base64.b64encode(PNG).decode())])
+        status, body, response = self.request("GET", "/api/images/" + kept["id"])
+        self.assertEqual((status, body, response.getheader("Content-Type")), (200, PNG, "image/png"))
+        self.assertEqual(self.request("GET", "/api/images/" + kept["id"], signed_in=False)[0], 401)
+        self.assertEqual(self.request("GET", "/api/images/" + "0" * 64)[0], 404)
+        # An image alone is a question too.
+        self.assertEqual(self.send_images([image()], text="", chat=data["chat"])[0], 202)
+
+    def test_asking_again_sends_the_same_images_and_deleting_the_chat_removes_them(self):
+        self.connect()
+        _, data = self.send_images([image()], chat=None)
+        chat = data["chat"]
+        question = self.chat(chat)["events"][0]
+        self.assertEqual(self.send("What is in this picture?", chat=chat, replace=question["id"])[0], 202)
+        self.assertEqual(len(self.provider.shown[-1]), 1)
+        picture = question["images"][0]["id"]
+        self.assertEqual(self.request("POST", "/api/chats/delete", {"chat": chat})[0], 200)
+        self.assertEqual(self.request("GET", "/api/images/" + picture)[0], 404)
+        self.assertEqual(list((self.root / "state/chat-images").iterdir()), [])
+
+    def test_images_that_are_not_what_they_say_or_a_service_that_cant_read_them_are_refused(self):
+        self.connect()
+        self.assertEqual(self.send_images([image(b"GIF89a....")])[0], 400)
+        self.assertEqual(self.send_images([image(PNG, "image/gif")])[0], 400)
+        self.assertEqual(self.send_images([{"type": "image/png", "data": "not base64!"}])[0], 400)
+        self.provider.images = False
+        self.app.conversation.changed()
+        status, data = self.send_images([image()])
+        self.assertEqual(status, 409)
+        self.assertIn("can't read images", data["error"])
+
+
+class Models(ChatTest):
+    def test_the_page_lists_the_models_and_a_choice_lasts_for_every_chat(self):
+        self.connect()
+        self.provider.choices = ["gpt-5.6", "gpt-5.6-mini"]
+        _, data = self.send("Remember 7", chat=None)
+        listed = self.request("GET", "/api/models")[1]
+        self.assertEqual(listed, {"provider": "openai", "model": "gpt-5.6", "chosen": None,
+                                  "models": ["gpt-5.6", "gpt-5.6-mini"]})
+        providers = app_module.providers
+        with mock.patch.object(providers, "create", wraps=providers.create) as create:
+            status, answer, _ = self.request("POST", "/api/model", {"model": "gpt-5.6-mini"})
+        self.assertEqual(status, 200)
+        self.assertEqual(create.call_args.args[1].env["OPENAI_MODEL"], "gpt-5.6-mini")
+        # The model starts afresh in the open chat; the chat itself stays.
+        self.send("What was it?", chat=data["chat"])
+        self.assertEqual([item[1] for item in self.world.created[-1].memory if item[0] == "user"], ["What was it?"])
+        self.assertEqual(self.texts(data["chat"])[0], "Remember 7")
+        # After a restart the service is made with the chosen model again.
+        self.stop()
+        with mock.patch.object(providers, "create", wraps=providers.create) as create:
+            self.start()
+            wait_for(lambda: self.app.ready)
+        self.assertEqual(create.call_args.args[1].env["OPENAI_MODEL"], "gpt-5.6-mini")
+
+    def test_unlisted_models_and_changes_while_working_are_refused(self):
+        self.connect()
+        self.provider.choices = ["gpt-5.6"]
+        status, data, _ = self.request("POST", "/api/model", {"model": "gpt-0"})
+        self.assertEqual(status, 400)
+        self.assertIn("doesn't offer gpt-0", data["error"])
+        self.app.busy = True
+        self.assertEqual(self.request("POST", "/api/model", {"model": "gpt-5.6"})[0], 409)
+        self.app.busy = False
+
+    def test_a_chosen_model_the_service_no_longer_offers_falls_back_to_its_default(self):
+        self.connect()
+        self.app.store.set_setting("models", {"openai": "gpt-retired"})
+        self.stop()
+        failed = []
+
+        def create(name, context):
+            if context.env.get("OPENAI_MODEL") == "gpt-retired":
+                failed.append(name)
+                raise app_module.providers.ProviderError("That model isn't available.")
+            return original(name, context)
+        original = self.world.create
+        with mock.patch.object(app_module.providers, "create", create):
+            self.start()
+            wait_for(lambda: self.app.ready)
+        self.assertEqual(failed, ["openai"])
+        self.assertTrue(self.app.conversation.status["connected"])
+        self.assertEqual(self.app.store.setting("models"), {})
 
 if __name__ == "__main__":
     unittest.main()

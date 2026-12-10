@@ -66,6 +66,10 @@ class ChatGPTPlanTests(unittest.TestCase):
     def bodies(self, network):
         return [seen.json() for seen in network.requests("POST", URL)]
 
+    def test_the_model_list_is_the_plans_own(self):
+        self.network()
+        self.assertEqual(self.provider().models(), ["plan-model", "other-model"])
+
     def test_default_uses_account_catalog_and_explicit_model_must_be_listed(self):
         self.network()
         self.assertEqual(self.provider().model, "plan-model")
@@ -373,6 +377,22 @@ class OpenAIAPITests(unittest.TestCase):
                                                                  "error": {"code": "server_error"}}})).install(self)
         with self.assertRaisesRegex(ProviderError, "server_error"):
             self.provider().ask("", "hi")
+
+    def test_images_go_before_the_question_as_data_addresses(self):
+        network = Network(completed(message("A cat"))).install(self)
+        self.provider().ask("Rules", "What is it?", images=[("image/png", "iVBORw0K")])
+        content = network.seen[0].json()["input"][-1]["content"]
+        self.assertEqual(content, [{"type": "input_image", "image_url": "data:image/png;base64,iVBORw0K"},
+                                   {"type": "input_text", "text": "What is it?"}])
+
+    def test_the_model_list_keeps_chat_models_newest_first(self):
+        listed = {"data": [{"id": "gpt-5.5", "created": 1}, {"id": "gpt-5.6", "created": 3},
+                           {"id": "o4-mini", "created": 2}, {"id": "gpt-5.6-realtime", "created": 4},
+                           {"id": "text-embedding-3-large", "created": 5}, {"id": "gpt-5.6-2026-08-01", "created": 6},
+                           {"id": "dall-e-3", "created": 7}]}
+        network = Network(routes={"GET https://api.openai.com/v1/models": (200, listed)}).install(self)
+        self.assertEqual(self.provider().models(), ["gpt-5.6", "o4-mini", "gpt-5.5"])
+        self.assertEqual(network.seen[0].headers["authorization"], "Bearer sk-saved-openai-key")
 
 
 class ChatGPTPlanUnitTests(unittest.TestCase):

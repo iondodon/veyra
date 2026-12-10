@@ -60,6 +60,25 @@ class Store:
         with self.connect() as db:
             return db.execute("UPDATE chats SET title = ? WHERE id = ?", (title, chat_id)).rowcount == 1
 
+    def pictures(self, chat_id):
+        """The ids of the images a chat's entries name, hidden entries too."""
+        with self.connect() as db:
+            rows = db.execute("SELECT event FROM chat_events WHERE chat = ? AND event LIKE '%\"images\"%'",
+                              (chat_id,)).fetchall()
+        found = set()
+        for (event,) in rows:
+            images = json.loads(event).get("images")
+            for image in images if isinstance(images, list) else []:
+                if isinstance(image, dict) and isinstance(image.get("id"), str):
+                    found.add(image["id"])
+        return found
+
+    def names_picture(self, picture_id):
+        """Whether any entry still names this image."""
+        with self.connect() as db:
+            return db.execute("SELECT 1 FROM chat_events WHERE event LIKE ? LIMIT 1",
+                              ("%" + picture_id + "%",)).fetchone() is not None
+
     def delete_chat(self, chat_id):
         """Delete a chat, its entries and the model's memory of it, for good."""
         with self.connect() as db:

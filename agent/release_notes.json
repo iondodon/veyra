@@ -1,6 +1,6 @@
 {
-  "summary": "Veyra no longer limits replies on its own: no time limit on commands, whole command output, any message length, and no caps on steps, searches, sources or commands.",
-  "instructions": "Nothing to set up. Commands now run until they finish, so a command that never ends, such as a server, keeps the reply going until you press Stop. Long command output appears in full. With the Anthropic API, replies can be as long as the model allows and stream in, so long answers no longer time out. Only each model's own maximum and your plan's or account's usage limits still apply.",
+  "summary": "The chat works like the ChatGPT, Claude and Gemini apps: several chats, replies written as they come, formatting, edits, images, a model picker and dark mode.",
+  "instructions": "Your chats are in the sidebar; New chat starts another, and each chat's menu renames or deletes it. Replies now appear as they are written, with headings, lists, tables and code you can copy. Hover over a message to copy it, edit your question or ask again. Attach images with + or by pasting them (ChatGPT and the OpenAI, Anthropic and Gemini APIs read them). The picker beside + chooses the model; changing it starts the open chat afresh with the model. Settings → Appearance turns on dark mode.",
   "links": [
     {
       "label": "Chat",

@@ -25,6 +25,7 @@ from . import Call, Conversation, ProviderError, Turn, desktop, emit, installs, 
 from .code_sign_in import CodeSignIn, stop
 
 DEFAULT_MODEL = "sonnet"
+CHOICES = ["opus", "sonnet", "haiku"]   # Claude Code's own names; each stands for the newest of its kind
 LOGIN_HELP = "Choose Continue with Claude to sign in with your Claude subscription."
 REQUEST_FAILED = ("Claude couldn't complete that request. Check your subscription access and usage "
                   "limits, or try signing in again. API billing was not used.")
@@ -260,6 +261,9 @@ class ClaudeSubscription(Conversation):
         client.require_signed_in()
         # Claude Code resolves an alias such as "sonnet"; ``model`` shows what it resolved to.
         self.model = self._requested = model or DEFAULT_MODEL
+
+    def models(self):
+        return list(CHOICES)
 
     def _user_turns(self, text):
         return [{"role": "user", "content": text}]

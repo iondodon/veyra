@@ -5,6 +5,7 @@ including encrypted reasoning and hosted web searches, replayed exactly as the A
 """
 
 import json
+import re
 
 from vault import VaultError
 
@@ -14,6 +15,9 @@ from .chatgpt import RESOURCE, error_code, plan_error, plan_models
 
 URL = RESOURCE + "/responses"
 DEFAULT_OPENAI_MODEL = "gpt-5.6"
+# The OpenAI API lists every model; only these are chat models that answer through Responses.
+CHAT_MODEL = re.compile(r"(?:gpt-\d|o\d)[\w.-]*")
+NOT_CHAT = re.compile(r"audio|realtime|tts|transcribe|image|search|embedding|instruct|moderation|-\d{4}-\d{2}-\d{2}$")
 
 SHELL_FUNCTION = {
     "type": "function", "name": "shell", "strict": True,
@@ -57,8 +61,14 @@ class ResponsesProvider(Conversation):
     def _error(self, code, status=None, request_id=None):
         raise NotImplementedError
 
-    def _user_turns(self, text):
-        return [{"role": "user", "content": text}]
+    images = True
+
+    def _user_turns(self, text, images=()):
+        if not images:
+            return [{"role": "user", "content": text}]
+        return [{"role": "user", "content": [
+            *({"type": "input_image", "image_url": f"data:{kind};base64,{data}"} for kind, data in images),
+            *([{"type": "input_text", "text": text}] if text else [])]}]
 
     def _result_turns(self, calls, results):
         return [{"type": "function_call_output", "call_id": call.id,
@@ -168,10 +178,14 @@ class ChatGPTPlan(ResponsesProvider):
         self._account = account
         self._client_id = account.account()["client_id"]
         slugs = [entry["slug"] for entry in plan_models(account.access_token(self._client_id))]
+        self._choices = slugs
         self.model = model or slugs[0]
         if self.model not in slugs:
             raise ProviderError("CHATGPT_MODEL names a model this ChatGPT account can't use. "
                                 "Choose one of the account's listed models.")
+
+    def models(self):
+        return list(self._choices)
 
     def _headers(self):
         # Only the plan token: no organization or project from the environment.
@@ -211,3 +225,15 @@ class OpenAIAPI(ResponsesProvider):
 
     def _error(self, code, status=None, request_id=None):
         return api_error("The OpenAI API", code, status, request_id)
+
+    def models(self):
+        try:
+            response = http.request("GET", RESOURCE + "/models", headers=self._headers(), timeout=30)
+        except http.Unreachable:
+            return []
+        listed = response.json().get("data") if response.ok else None
+        found = [model for model in listed if isinstance(model, dict) and isinstance(model.get("id"), str)
+                 and CHAT_MODEL.fullmatch(model["id"]) and not NOT_CHAT.search(model["id"])] \
+            if isinstance(listed, list) else []
+        found.sort(key=lambda model: model.get("created") if isinstance(model.get("created"), int) else 0, reverse=True)
+        return [model["id"] for model in found]

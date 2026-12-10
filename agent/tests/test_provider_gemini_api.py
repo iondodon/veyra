@@ -147,6 +147,23 @@ class GeminiAPITests(unittest.TestCase):
         with self.assertRaisesRegex(ProviderError, "isn't a Gemini model name"):
             self.provider({"GEMINI_MODEL": "../../other?key=x"})
 
+    def test_images_go_before_the_question_as_inline_data(self):
+        network = Network(answer(text("A cat"))).install(self)
+        self.provider().ask("Rules", "", images=[("image/png", "iVBORw0K")])
+        parts = network.requests("POST", ENDPOINT)[0].json()["contents"][-1]["parts"]
+        self.assertEqual(parts, [{"inlineData": {"mimeType": "image/png", "data": "iVBORw0K"}}])
+
+    def test_the_model_list_keeps_gemini_chat_models(self):
+        listed = {"models": [
+            {"name": "models/gemini-4-hydrogen", "supportedGenerationMethods": ["generateContent", "countTokens"]},
+            {"name": "models/gemini-embedding-2", "supportedGenerationMethods": ["embedContent"]},
+            {"name": "models/gemini-4-hydrogen-tts", "supportedGenerationMethods": ["generateContent"]},
+            {"name": "models/imagen-5", "supportedGenerationMethods": ["predict"]},
+            {"name": "models/gemini-4-helium", "supportedGenerationMethods": ["generateContent"]}]}
+        network = Network(routes={"GET https://generativelanguage.googleapis.com/v1beta/models": (200, listed)}).install(self)
+        self.assertEqual(self.provider().models(), ["gemini-4-hydrogen", "gemini-4-helium"])
+        self.assertEqual(network.seen[0].headers["x-goog-api-key"], KEY)
+
 
 if __name__ == "__main__":
     unittest.main()

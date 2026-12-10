@@ -119,7 +119,7 @@ class Chat(WebTest):
         status = self.events()["status"]
         self.assertEqual(status["service"], {"provider": None, "model": None, "connected": False, "sign_in_url": None,
                                              "code_shown_by": None, "pastes": None, "web_search": True,
-                                             "sign_in_step": None})
+                                             "sign_in_step": None, "images": None})
         self.assertTrue(status["ready"])
         self.assertNotIn("local_client", status)
 

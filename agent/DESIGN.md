@@ -9,16 +9,21 @@ The interface is that person's **working log with Veyra**. Follow these rules wh
 
 ## Principles
 
-1. **The log is the product.** Chat is one thread of typed entries. A rail runs down the left of the
-   thread, and its marker says what kind of entry each one is: your request (jade ring), Veyra's reply
-   (the folded-V mark), a command (evergreen square), a permission request (resin diamond), a note
-   (grey dash), or an error (rust disc). Any future chronological list should reuse the same rail.
-2. **Two voices, no bubbles.** You speak in the sans face; Veyra answers in the serif.
+1. **A chat app first, a working log inside it.** The page works like the chat apps people already
+   know: chats in a sidebar, your messages in bubbles on the right, Veyra's replies at full width, and
+   a large rounded composer at the bottom. What Veyra did on the way to a reply (commands, their
+   output, notes) folds under one line, such as "Worked for 40s" beside "Ran 2 commands", that opens
+   onto the working log. Inside the fold a rail runs down the left, and its marker says what each step
+   is: a command (evergreen square), a permission request (resin diamond), a note (grey dash), an
+   error (rust disc). Any future chronological list should reuse the same rail.
+2. **Two voices.** You speak in the sans face, in a tinted bubble. Veyra answers in the serif, with no
+   bubble, beside the folded-V mark.
 3. **Boldness in one place: new versions.** When Veyra restarts as a new version, the thread passes
    through an evergreen band carrying the version id and the release notes. Nothing else gets a dark,
    full-width treatment.
 4. **Permission is resin.** Anything that will run on the computer appears in a resin slip that lists
-   the exact commands. Its buttons name the action: "Run 2 commands", "Don't run".
+   the exact commands. Its buttons name the action: "Run 2 commands", "Don't run". A chat waiting for
+   an answer shows a small resin diamond in the sidebar; a chat Veyra is working in shows a jade dot.
 5. **Plain words.** Sentence case everywhere. No eyebrow labels, no all-caps labels, no middle-dot
    meta strings, no arrows appended to buttons. Monospace is only for commands, output and code.
 
@@ -26,14 +31,19 @@ The interface is that person's **working log with Veyra**. Follow these rules wh
 
 | Name | Hex | Use |
 |---|---|---|
-| Evergreen | `#142F2A` | Headings, primary buttons, version bands |
+| Evergreen | `#142F2A` | Headings, primary buttons, version bands, code blocks |
 | Fog | `#E9EFEB` | App ground |
 | Paper | `#F8FAF7` | Panels, inputs, the composer |
-| Jade | `#36B995` / ink `#1B7A60` | Live status, focus ring, your markers; ink for links and text |
+| Jade | `#36B995` / ink `#1B7A60` | Live status, focus ring, the reply caret; ink for links and text |
 | Mint | `#9AEBD4` | Only on evergreen |
 | Resin | `#D9962B` / ink `#5C3A00` / wash `#FAEED4` | Permission requests and auto-approve |
 | Rust | `#A3402A` / wash `#F6E4DE` | Errors and destructive actions |
 | Moss | `#53635B` | Secondary text |
+
+**Dark theme** (Settings → Appearance: Match this device, Light or Dark). Evergreen and paper trade
+places: the ground is evergreen `#0F2420`, panels `#163029`, text `#E2ECE7`, and evergreen's own
+role (headings, primary buttons) goes to mint `#9AEBD4`. Resin and rust keep their hue with darker
+washes. Version bands and code blocks stay dark in both themes. The choice is kept in the browser.
 
 Type (bundled in `agent/web/fonts`, SIL Open Font License):
 
@@ -43,32 +53,52 @@ Type (bundled in `agent/web/fonts`, SIL Open Font License):
 - **JetBrains Mono**: commands, output and code.
 
 Scale: 13, 14, 16, 17, 20, 25, 31, 39, 49px. Corners grow with the size of the thing: 6px for chips,
-10px for controls and slips, 16px for panels. Panels have a 1px line and no shadow; only floating
-layers (settings drawer, menus) cast one.
+10px for controls and slips, 12px for code blocks and images, 18px for bubbles, 24px for the
+composer. Panels have a 1px line and no shadow; only floating layers (menus, dialogs, the phone
+sidebar) cast one.
 
 ## Layout
 
 ```
-Wide                                                    Phone
-┌──────────────────────────────────────────────────┐    ┌──────────────────┐
-│ V Veyra  version d633fd0               ● Connected│    │ V Veyra       ●  │
-├──────────────────────────────────────────────────┤    ├──────────────────┤
-│           ┃ What should we build?                │    │┃ request (sans)  │
-│           ○ your request (sans)                  │    │V reply (serif)   │
-│           V Veyra's reply (serif)                │    │■ $ command       │
-│           ■ $ command / output slab              │    │◆ resin slip      │
-│           ◆ resin slip: Run 2 commands           │    │██ version band ██│
-│  ████████ Veyra is now version d633fd0 ███████   │    ├──────────────────┤
-├──────────────────────────────────────────────────┤    │ [ message ][Send]│
-│           [ message Veyra…              ] [Send] │    │ service  Settings│
-│           Claude subscription, sonnet  Settings  │    └──────────────────┘
-└──────────────────────────────────────────────────┘
+Wide                                                       Phone
+┌────────────┬─────────────────────────────────────────┐   ┌──────────────────┐
+│ V Veyra    │ Chat title                  ● Connected │   │ ≡  Chat title  + │
+│ + New chat │                                         │   ├──────────────────┤
+│ Today      │                  ( your request, sans ) │   │   ( request )    │
+│  Chat one ●│ V Veyra's reply, serif, full width      │   │ reply, serif     │
+│  Chat two ◆│   ▸ Worked for 40s  Ran 2 commands      │   │ ▸ Worked for 40s │
+│ Yesterday  │   ◆ resin slip: Run 2 commands          │   │ ◆ resin slip     │
+│  …         │ ████ Veyra is now version d633fd0 ████  │   │██ version band ██│
+│            │ ╭─────────────────────────────────────╮ │   │╭────────────────╮│
+│            │ │ Message Veyra                       │ │   ││ Message Veyra  ││
+│ Settings   │ │ +  Claude sonnet ˅               (↑)│ │   ││ +  Claude ˅ (↑)││
+│ Version …  │ ╰─────────────────────────────────────╯ │   │╰────────────────╯│
+└────────────┴─────────────────────────────────────────┘   └──────────────────┘
 ```
 
-Text is left-aligned. The thread column is at most 46rem wide and centered. The slim top bar holds the
-logo, the running version and the connection. If a second page is ever added, give the top bar text
-links, with the current page underlined in evergreen. Settings open as a drawer from the right (a
-bottom sheet on phones).
+Text is left-aligned, except your bubbles, which sit on the right. The thread column is at most 46rem
+wide and centered. The sidebar lists chats newest first in Today, Yesterday, Previous 7 days and
+Older; each has a menu to rename or delete it, and the open one is tinted. On phones the sidebar is a
+drawer over a dimmed chat. Settings open as a drawer from the right (a bottom sheet on phones).
+
+- **The welcome.** A new chat shows the display line "What should we build?", one serif line on what
+  Veyra is, and four starter questions as quiet pills. Before a service is chosen, the pills give way
+  to the service choice.
+- **Replies are written as they come.** The reply grows in place with a small jade block at its end,
+  and the composer's Send turns into Stop. Replies are formatted: headings, lists, quotes, tables
+  with a hairline grid, inline code on fog, and code blocks as evergreen slabs with the language
+  name, a Copy button and colours from the dark token set.
+- **Actions sit under the message, quiet until hovered** (always shown on phones and on the last
+  reply): Copy and Edit under your messages, Copy and Ask again under Veyra's last reply, Try again
+  after a request that failed or was stopped. Editing turns the bubble into a box in place; sending it
+  replaces that question and everything after it.
+- **The composer** is one paper panel with 24px corners. Images arrive with +, a drop or a paste and
+  wait above the text as 64px thumbnails with a remove button. Below the text sit + , the picker
+  (the service and its model, opening a menu of models, services and the web search switch) and the
+  round Send button. When the reader has scrolled up, a round "Jump to latest" button floats above it.
+- **Work folds.** While Veyra works, the fold is open and its head counts the seconds; once the reply
+  is written it closes to "Worked for 40s" (time spent waiting for your approval doesn't count). A
+  fold the owner opened or closed stays that way.
 
 On/off settings are switches that save as soon as they flip: no Save button, nothing added to the
 log. The track sits on the right and fills jade ink when on; a small line under the name says On or
@@ -111,5 +141,6 @@ Veyra's sign-in page is `web/sign-in.html`, styled from `chat.css`.
   it, or how long sign-in stays locked) and Sign out, styled like the rows around it. Every browser
   sees the same rows.
 
-Motion: the only unprompted animation is a new version band unfolding once when it arrives. Panels
-may animate when the owner opens them. Everything respects `prefers-reduced-motion`.
+Motion: the only unprompted animation is a new version band unfolding once when it arrives; a reply
+being written grows as text arrives, which is content, not decoration. Panels, menus and folds may
+animate when the owner opens them. Everything respects `prefers-reduced-motion`.

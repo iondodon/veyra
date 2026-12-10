@@ -10,6 +10,8 @@ from providers import ProviderError, Reply, SUBSCRIPTIONS
 
 
 class FakeProvider:
+    images = True
+
     def __init__(self, name, replies, model):
         self.name, self.model = name, model
         self.replies = replies
@@ -17,9 +19,12 @@ class FakeProvider:
         self.searching = []      # the web_search flag of each request, in order
         self.forgotten = 0
         self.memory = []         # what the model remembers: ["user", text], ["assistant", text], ...
+        self.choices = []        # the models it offers to switch to
+        self.shown = []          # the images sent with each question: [(media type, base64 data), ...]
 
-    def ask(self, instructions, text, *, web_search=False):
+    def ask(self, instructions, text, *, web_search=False, images=()):
         self.asked.append(text)
+        self.shown.append(list(images))
         self.searching.append(web_search)
         reply = self.next_reply()
         self.memory += [["user", text], ["assistant", reply.text]]
@@ -41,6 +46,9 @@ class FakeProvider:
 
     def recall(self, history):
         self.memory = [list(item) for item in history]
+
+    def models(self):
+        return list(self.choices)
 
     def next_reply(self):
         reply = self.replies.pop(0) if self.replies else Reply("Done.", [])

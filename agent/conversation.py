@@ -14,7 +14,7 @@ question the model saw is marked with how much the model remembered before it, s
 question, or asking for a new reply to it, rewinds the model to that point.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import threading
 import uuid
 
@@ -54,6 +54,10 @@ SETUP_HELP = (
 STOPPED = "Stopped. Veyra didn't finish that request; only what's shown above was done."
 MEMORY_FORMAT = 1               # what a saved chat memory looks like; any other starts afresh
 SEARCH_SETTING = "web_search"   # saved as true or false; on when never set
+MODEL_SETTING = "models"        # {service: the model chosen on the page}; the service's default when unset
+MODEL_VARIABLES = {"chatgpt": "CHATGPT_MODEL", "claude": "CLAUDE_SUBSCRIPTION_MODEL",
+                   "gemini_plan": "GEMINI_SUBSCRIPTION_MODEL", "openai": "OPENAI_MODEL",
+                   "anthropic": "ANTHROPIC_MODEL", "gemini_api": "GEMINI_MODEL"}
 SEARCH_ON = ("Web search is on. When a question needs current information, the service searches the web "
              "itself, without asking first, and the reply lists its sources. Searches send your question's "
              "topic to the service, and the OpenAI, Anthropic and Gemini APIs bill each search.")
@@ -134,6 +138,7 @@ class Conversation:
             "approval_id": self.pending.id if self.pending else None,
             "approval_chat": self.pending.chat if self.pending else None,
             "web_search": self.web_search(),
+            "images": bool(getattr(self.provider, "images", False)) if self.provider else None,
         }
         self.notify()
 
@@ -168,9 +173,10 @@ class Conversation:
                 raise
             self.sign_in(self.choice)
 
-    def handle(self, text, approval_id=None, chat=None, entry=None, rewind=None):
+    def handle(self, text, approval_id=None, chat=None, entry=None, rewind=None, images=()):
         """Answer one message: ``entry`` is its id in ``chat``. ``rewind`` is the id of the question
-        it replaces (an edit, or a new reply to the same question): the model forgets from there."""
+        it replaces (an edit, or a new reply to the same question): the model forgets from there.
+        ``images`` are (media type, base64 data) pairs sent with it."""
         job = cancellation.current()
         with self.lock:
             try:
@@ -178,7 +184,7 @@ class Conversation:
                 if rewind is not None:
                     self.rewind(rewind)
                 job.check()  # Stopped while it waited its turn: don't start it.
-                self.respond(text, approval_id, entry)
+                self.respond(text, approval_id, entry, images)
             except Cancelled:
                 self.post(STOPPED, role="system")
             except ProviderError as error:
@@ -187,9 +193,11 @@ class Conversation:
                 else:
                     self.report(error)
 
-    def respond(self, text, approval_id, entry=None):
+    def respond(self, text, approval_id, entry=None, images=()):
         if self.vault.contains_secret(text):
             return self.request_key()
+        if images:  # A message with images is always a question for the model.
+            return self.ask(text, entry, images)
         words = text.lower().split()
         if words[:1] == ["/search"]:
             return self.search_setting(words[1:])
@@ -219,7 +227,7 @@ class Conversation:
             return self.post(providers.account("chatgpt", self.context).status())
         if action == "models":
             return self.post("Available ChatGPT models:\n" + "\n".join(providers.account("chatgpt", self.context).models()))
-        return self.ask(text, entry)
+        return self.ask(text, entry, images)
 
     def report(self, error):
         """Show a service error; a subscription that is no longer signed in returns to setup."""
@@ -247,6 +255,7 @@ class Conversation:
         memory = self.settings.memory(self.chat) if self.chat is not None else None
         if (isinstance(memory, dict) and memory.get("format") == MEMORY_FORMAT
                 and memory.get("provider") == self.provider.name and memory.get("web_search") == self.searching
+                and memory.get("model") == self.chosen_model(self.provider.name)
                 and isinstance(memory.get("history"), list) and isinstance(memory.get("marks"), dict)):
             self.provider.recall(memory["history"])
             self.marks = dict(memory["marks"])
@@ -258,7 +267,7 @@ class Conversation:
             return
         self.settings.set_memory(self.chat, {
             "format": MEMORY_FORMAT, "provider": self.provider.name, "web_search": self.searching,
-            "history": self.provider.remember(), "marks": self.marks})
+            "model": self.chosen_model(self.provider.name), "history": self.provider.remember(), "marks": self.marks})
 
     def editable(self):
         """The ids of the current chat's questions that can be edited or asked again."""
@@ -277,7 +286,7 @@ class Conversation:
 
     # Talking to the model ----------------------------------------------------------------
 
-    def ask(self, text, entry=None):
+    def ask(self, text, entry=None, images=()):
         if self.pending:
             return self.post("Approve or deny the pending commands first, or select another provider to cancel them.")
         if self.provider is None and self.choice and self.choice not in self.sign_ins and self.signed_in(self.choice):
@@ -288,10 +297,15 @@ class Conversation:
             return self.post(self.describe(), kind="setup")
         if self.provider.name in API_KEY_NAMES and self.vault.api_key(self.provider.name) != self.api_key:
             self.connect(self.provider.name)  # The owner saved a new key.
-        before = len(self.provider.remember())
-        reply = self.provider.ask(self.instructions, text, web_search=self.web_search())
         if entry is not None:
-            self.marks[str(entry)] = before
+            self.marks[str(entry)] = len(self.provider.remember())
+        try:
+            reply = self.provider.ask(self.instructions, text, web_search=self.web_search(),
+                                      **({"images": list(images)} if images else {}))
+        except BaseException:
+            # The model kept nothing of a question that failed or was stopped, so it can be asked again.
+            self.save_memory()
+            raise
         self.show(reply)
 
     def answer(self, approved, approval_id):
@@ -396,7 +410,14 @@ class Conversation:
     def connect(self, name, announce=True):
         """Switch to a service, holding the current chat's memory if it was made with it. Nothing
         changes if the service can't be created."""
-        provider = providers.create(name, self.context)
+        try:
+            provider = providers.create(name, self.context_for(name))
+        except ProviderError as error:
+            if error.sign_in_required or not self.chosen_model(name):
+                raise
+            # The model chosen earlier isn't offered any more: use the service's own choice.
+            self.forget_model(name)
+            provider = providers.create(name, self.context_for(name))
         self.settings.set_setting("provider", name)
         self.choice, self.provider, self.pending = name, provider, None
         self.shown_model = provider.model
@@ -405,6 +426,54 @@ class Conversation:
         self.changed()
         if announce:
             self.post(self.describe())
+
+    # Choosing a model -------------------------------------------------------------------
+
+    def chosen_model(self, name):
+        models = self.settings.setting(MODEL_SETTING)
+        model = models.get(name) if isinstance(models, dict) else None
+        return model if isinstance(model, str) and model else None
+
+    def forget_model(self, name):
+        models = self.settings.setting(MODEL_SETTING)
+        if isinstance(models, dict) and name in models:
+            self.settings.set_setting(MODEL_SETTING, {key: value for key, value in models.items() if key != name})
+
+    def context_for(self, name, model=None):
+        """The context a service is made with: the model chosen on the page, if any, stands in for
+        the model its environment variable would name."""
+        model = model or self.chosen_model(name)
+        return replace(self.context, env={**self.context.env, MODEL_VARIABLES[name]: model}) if model else self.context
+
+    def models(self):
+        """The models the service in use can switch to, and the one it uses."""
+        provider = self.provider
+        if provider is None:
+            return {"provider": self.choice, "model": None, "models": []}
+        return {"provider": provider.name, "model": provider.model, "chosen": self.chosen_model(provider.name),
+                "models": provider.models()}
+
+    def switch_model(self, model):
+        """The page's model choice, for every chat. Like a web search change, the open chat's model
+        starts afresh, since one model's memory can't be handed to another. Returns why it can't
+        change now, or None once the service uses ``model``. Raises ProviderError."""
+        with self.lock:
+            provider = self.provider
+            if provider is None:
+                return "Choose a service first, then its model."
+            if self.pending:
+                return "Answer the command request first, then change the model."
+            if model == (self.chosen_model(provider.name) or provider.model):
+                return None
+            if model not in provider.models():
+                raise ProviderError(f"{NAMES[provider.name]} doesn't offer {model} here. Choose one of the listed models.")
+            changed = providers.create(provider.name, self.context_for(provider.name, model))
+            models = self.settings.setting(MODEL_SETTING)
+            self.settings.set_setting(MODEL_SETTING, {**(models if isinstance(models, dict) else {}), provider.name: model})
+            self.provider, self.shown_model, self.marks = changed, changed.model, {}
+            self.save_memory()
+            self.changed()
+            return None
 
     def choose(self, name):
         """Remember a subscription choice before its sign-in finishes; API billing is never implied."""

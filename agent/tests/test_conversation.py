@@ -70,7 +70,8 @@ class FirstStart(ConversationTest):
         self.assertIn("API key form", self.events[-1]["text"])
         self.assertEqual(self.conversation.status, {"provider": None, "model": None, "connected": False,
                                                     "sign_in_url": None, "code_shown_by": None, "pastes": None,
-                                                    "approval_id": None, "approval_chat": None, "web_search": True})
+                                                    "approval_id": None, "approval_chat": None, "web_search": True,
+                                                    "images": None})
         self.assertEqual(self.world.logins + [p.name for p in self.world.created], [])
 
     def test_chat_before_choosing_points_to_setup_without_a_model(self):
@@ -396,7 +397,8 @@ class LoggingOut(ConversationTest):
         self.assertEqual(self.world.logouts, ["chatgpt"])
         self.assertEqual(self.conversation.status, {"provider": None, "model": None, "connected": False,
                                                     "sign_in_url": None, "code_shown_by": None, "pastes": None,
-                                                    "approval_id": None, "approval_chat": None, "web_search": True})
+                                                    "approval_id": None, "approval_chat": None, "web_search": True,
+                                                    "images": None})
         self.assertEqual(self.events[-1]["kind"], "setup")
         self.assertTrue(self.events[-1]["text"].startswith("Signed out of ChatGPT."))
         self.assertEqual(provider.asked, ["List"])

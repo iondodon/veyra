@@ -30,7 +30,7 @@ MAX_BODY = 100000      # any request but a signed-in browser's chat message
 UNLIMITED = {"/api/messages"}  # a chat message can be as long as the owner likes
 REFUSED = object()
 # What a browser may open before it signs in. Setting the password is open only while none exists.
-OPEN = {"/sign-in", "/sign-in.js", "/chat.css", "/updates.js", "/veyra-icon.svg",
+OPEN = {"/sign-in", "/sign-in.js", "/chat.css", "/theme.js", "/updates.js", "/veyra-icon.svg",
         "/api/version", "/api/access", "/api/sign-in", "/_health"}
 OPEN_PREFIXES = ("/fonts/",)
 PASSWORD = "/api/password"
@@ -185,6 +185,14 @@ def handler(web):
                 return self.respond(*app.events(after or 0, chat, wait=seen is not None, seen=seen))
             if url.path == "/api/chats":
                 return self.respond(*app.chats())
+            if url.path == "/api/models":
+                return self.respond(*app.models())
+            if url.path.startswith("/api/images/"):
+                status, body, kind = app.picture(url.path.removeprefix("/api/images/"))
+                if kind is None:
+                    return self.respond(status, body)
+                # An image never changes under its id.
+                return self.respond(status, body, kind, "private, max-age=31536000, immutable")
             if url.path == "/api/keys":
                 return self.respond(200, app.key_settings())
             if url.path not in web.pages:
@@ -206,7 +214,8 @@ def handler(web):
             accounts = {"/api/sign-in": self.sign_in, "/api/sign-out": self.sign_out, PASSWORD: self.set_password}
             actions = {"/api/messages": app.submit, "/api/cancel": app.cancel, "/api/keys": app.save_key,
                        "/api/sign-in-code": app.sign_in_code, "/api/web-search": app.set_web_search,
-                       "/api/chats/rename": app.rename_chat, "/api/chats/delete": app.delete_chat}
+                       "/api/chats/rename": app.rename_chat, "/api/chats/delete": app.delete_chat,
+                       "/api/model": app.set_model}
             if path not in accounts and path not in actions:
                 return self.respond(404, {"error": "Page not found."})
             payload = self.json_body(body, limit)

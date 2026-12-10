@@ -43,6 +43,13 @@ publisher into `state/tools/` and checks it against the publisher's checksum; la
 Describe what you want in chat. Veyra proposes commands for your approval, implements the change, tests
 it, and commits the next version. The new version starts automatically and tells you what changed.
 
+The chat works like other chat apps. Keep as many chats as you like in the sidebar; each is named after
+its first question and keeps its own memory with the model. Replies appear as they are written and are
+formatted, with code you can copy. Edit a question you sent, or ask for a new reply, and the chat
+continues from there. What Veyra did on the way to a reply folds under "Worked for …". Attach images
+with **+**, a drop or a paste (ChatGPT and the three APIs read them), and choose the service's model in
+the picker beside **+**. **Settings → Appearance** switches between light and dark.
+
 Web search is on for every service. When a question needs current information, the service searches the
 web itself, and the sources appear under the reply. The OpenAI, Anthropic and Gemini APIs bill searches
 separately. Replies grounded in Google Search also show Google's search suggestions. Turn it off with

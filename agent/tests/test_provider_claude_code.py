@@ -13,7 +13,7 @@ from cancellation import Cancellation, Cancelled, scope
 
 import providers
 from providers import CommandResult, ProviderError, claude_code, desktop
-from providers.claude_code import ClaudeCode, REQUEST_FAILED, code_link, pasted_code
+from providers.claude_code import ClaudeCode, ClaudeSubscription, REQUEST_FAILED, code_link, pasted_code
 
 STATE = "state-fixture-1234"
 AUTHORIZE = f"https://claude.com/cai/oauth/authorize?code=true&code_challenge=fixture&state={STATE}&redirect_uri="
@@ -571,6 +571,14 @@ class ClaudeCodeTests(unittest.TestCase):
                      f"{CODE_PAGE}?code=good-code-1234", f"{CODE_PAGE}?code=a&code=b&state={STATE}",
                      f"https://evil.example/?code=good-code-1234&state={STATE}"):
             self.assertIsNone(pasted_code(text), text)
+
+
+class ClaudeCodeChoices(unittest.TestCase):
+    def test_it_offers_claude_codes_model_names_and_refuses_images(self):
+        provider = ClaudeSubscription(type("Client", (), {"require_signed_in": lambda self: None})())
+        self.assertEqual(provider.models(), ["opus", "sonnet", "haiku"])
+        with self.assertRaisesRegex(ProviderError, "can't read images"):
+            provider.ask("Rules", "What is it?", images=[("image/png", "iVBORw0K")])
 
 if __name__ == "__main__":
     unittest.main()

@@ -63,7 +63,8 @@ back to an older version on its own: the owner decides that on the recovery page
 | Path | Owner | Holds |
 |---|---|---|
 | `state/supervisor/` | supervisor | `lock` (one supervisor per repository), `supervisor.log`, `last_working.json`, `access.json` (the recovery password's hash, the session key and the soft lock; 0600; deleting it forgets the recovery password) |
-| `state/veyra.db` | agent | The chat log and settings (chosen service). No secrets. |
+| `state/veyra.db` | agent | The chats (`chats`: title, times and the model's saved memory of each; `chat_events`: their entries) and settings (chosen service, model per service, web search). No secrets. |
+| `state/chat-images/` | agent | Images sent with messages, each once under the SHA-256 of its bytes (`<sha256>.png` or `.jpg`), removed with the last chat that names it. No secrets, but private to the owner (0700/0600). |
 | `state/secrets/` | agent | `sign-in.json`: Veyra's password hash, session key and soft lock (deleting it forgets Veyra's password). `vault.db`: API keys and ChatGPT tokens. `claude/`: Claude Code's own sign-in. `gemini/`: the Antigravity CLI's private home with its Google sign-in. Private to the owner (0700/0600). |
 | `state/tools/` | agent | Official clients Veyra downloaded: `claude-code/` and `antigravity/`, each a version folder and a `current` file naming it. No secrets. |
 
@@ -75,7 +76,8 @@ Never read, print or copy anything under `state/secrets/`.
 |---|---|
 | `app.py` | Entry point. Wires the store, vault, conversation, sign-in and web server; says `ready`; runs messages one at a time; `--self-test`. |
 | `access.py` | Veyra's password, signed session cookies (`veyra_session`) and the soft lock, in `state/secrets/sign-in.json`. |
-| `store.py` | `Store`: the chat log (events) and settings in `state/veyra.db`. |
+| `store.py` | `Store`: the chats, their entries and memories, and settings in `state/veyra.db`. |
+| `pictures.py` | `Pictures`: checks images sent with a message (PNG or JPEG, by their bytes) and keeps them in `state/chat-images/`. |
 | `vault.py` | `Vault`: secrets in `state/secrets/vault.db`, API keys, redaction of keys from text. |
 | `conversation.py` | `Conversation`: what Veyra does with each message: setup phrases, choosing a service, sign-in, approvals, running commands, asking the model. |
 | `intents.py` | `parse_intent(text)`: recognises setup phrases such as "Use my Claude subscription" without a model. |
@@ -84,7 +86,7 @@ Never read, print or copy anything under `state/secrets/`.
 | `release_notes.py` | Validates `release_notes.json`, shown once each new version is ready. |
 | `server.py` | The HTTP server on `VEYRA_WEB_PORT`: host and origin checks, sign-in, pages, JSON API, update monitor injection. |
 | `providers/` | The six services behind one interface (below). |
-| `web/` | The chat page, its styles and scripts, fonts, and `updates.js`. |
+| `web/` | The chat page (`chat.html`, `chat.css`, `chat.js`), `markdown.js` (formats replies and colours code), `theme.js` (light or dark), fonts, and `updates.js`. |
 
 ### Services (`providers/`)
 
@@ -95,8 +97,11 @@ context = Context(env=os.environ, vault=vault, claude_dir=state / "secrets/claud
                   gemini_dir=state / "secrets/gemini", tools_dir=state / "tools")
 provider = create("claude", context)        # "chatgpt", "claude", "gemini_plan", "openai", "anthropic", "gemini_api"
 reply = provider.ask(instructions, "Hello", web_search=True)  # Reply(text="…", commands=["ls"], search=…)
+reply = provider.ask(instructions, "What is this?", images=[("image/png", base64_data)])  # if provider.images
 reply = provider.report(instructions, [CommandResult(...)], web_search=True)  # results of reply.commands
 provider.forget()                           # drop the conversation's context
+history = provider.remember()               # JSON-ready; provider.recall(history[:n]) continues it
+provider.models()                           # the models it can switch to, e.g. ["opus", "sonnet", "haiku"]
 ```
 
 - `chatgpt.py`: ChatGPT plan sign-in (OAuth with PKCE, tokens in the vault) and plan model catalog.
@@ -131,6 +136,30 @@ provider.forget()                           # drop the conversation's context
 
 Each provider keeps its own conversation history and only adds to it after a reply succeeds. Errors
 are `ProviderError`; `sign_in_required=True` means the subscription needs signing in again.
+
+**Chats.** Each chat keeps its entries and the model's memory of it (`remember()`, with the service,
+model and web search setting it was made with, and where each question starts). Opening another chat
+gives the model that chat's memory with `recall()`; a memory made with another service, model or web
+search setting is dropped, and the model starts that chat afresh. Editing a question or asking it
+again rewinds the memory to where that question started and hides it and everything after it from
+the chat. A chat is named after its first question that isn't a setup phrase or a slash command.
+
+**Writing as it comes.** While a provider writes a reply it passes each new piece of text to
+`providers.emit()`, which reaches the page as the status's `draft`: the Responses API's
+`output_text.delta`, Anthropic's `text_delta`, and Claude Code's partial messages (`--include-partial-messages`,
+reading the `text` field of its JSON reply as it grows). The Gemini API and the Antigravity CLI hand
+over the reply when it is done.
+
+**Images.** ChatGPT and the OpenAI, Anthropic and Gemini APIs read images sent with a question
+(`input_image`, `image` blocks and `inlineData`). Claude Code and the Antigravity CLI take a text
+prompt here, so the page turns its + off for them and the server refuses images with a 409. The page
+draws each image again at most 2048 pixels a side, which also drops its metadata.
+
+**Models.** Each provider lists what it can switch to with `models()`: the ChatGPT plan's catalog, the
+OpenAI, Anthropic and Gemini APIs' own lists (chat models only), Claude Code's `opus`, `sonnet` and
+`haiku`; the Antigravity CLI lists none. The owner's choice is saved per service and stands in for the
+service's model variable (`CHATGPT_MODEL`, `CLAUDE_SUBSCRIPTION_MODEL`, `OPENAI_MODEL`, …); a chosen
+model the service no longer offers is forgotten and its default used.
 
 Web search is each service's own: the `web_search` tool of the Responses API, Anthropic's
 `web_search_20260209` (or `web_search_20250305` on older models) with paused turns resumed, Claude
@@ -181,11 +210,16 @@ files it needs, `/api/version`, `/updates.js` and `/_health` answer.
 | Route | Purpose |
 |---|---|
 | `GET /` and assets | The chat page. Every HTML response gets the update monitor injected. |
-| `GET /api/events?after=N` | Chat events after id `N` in this session, plus status. |
+| `GET /api/events?after=N&chat=C&seen=V` | Chat `C`'s entries after id `N` (the chat in use when `chat` is left out; only the status for `chat=0`, a new chat), which of its questions can be edited or asked again, and the status. With `seen`, it first waits up to 20 seconds for anything newer than status version `V`, so open pages hear news at once without polling. The status carries `draft`, the reply being written, and its `service` says whether it reads `images`. |
+| `GET /api/chats` | The chats, newest first, with the one in use and the one Veyra works in. |
+| `GET /api/models` | `{provider, model, chosen, models}`: the models the service in use offers. The APIs are asked for their list each time. |
+| `GET /api/images/<id>` | An image sent with a message. |
 | `GET /api/version` | `{ready, ui_version}` for the update monitor. |
 | `GET /_health` | `{ready, busy}`. |
 | `GET /api/keys` | Which API keys are saved. |
-| `POST /api/messages` | `{text, approval_id?}`. |
+| `POST /api/messages` | `{text, approval_id?, chat?, replace?, images?}`. `chat` is the chat to answer in, `null` for a new one (the answer names it); `replace` is a question's id, to edit it or ask it again (the model forgets from there); `images` are `[{type, data}]`, PNG or JPEG in base64. |
+| `POST /api/chats/rename` and `/delete` | `{chat, title}` and `{chat}`. Deleting removes the chat's entries, memory and images; 409 while Veyra works in it. |
+| `POST /api/model` | `{model}`: the composer's model picker, saved per service for every chat. The open chat's model starts afresh, since one model's memory can't be handed to another; 409 while Veyra works or a command request waits. |
 | `POST /api/cancel` | `{}`. Stops the message being handled; 409 when Veyra is idle. Status shows `stopping` and `working_seconds`. |
 | `POST /api/keys` | `{provider, key}`. |
 | `POST /api/sign-in-code` | `{code}`. The code a Claude or Google sign-in page showed, for the sign-in waiting for one; 409 says why it wasn't accepted. It never enters the chat log. |

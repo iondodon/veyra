@@ -17,6 +17,7 @@ from . import Call, Conversation, ProviderError, Turn, api_error, emit, http, va
 
 URL = "https://api.anthropic.com/v1/messages"
 MODEL_URL = "https://api.anthropic.com/v1/models/{model}"
+MODELS_URL = "https://api.anthropic.com/v1/models?limit=100"
 API_VERSION = "2026-10-21"
 DEFAULT_MODEL = "claude-opus-5-5"
 # The API needs max_tokens; Veyra sends the model's own maximum. Every current model's is 128K,
@@ -94,8 +95,23 @@ class AnthropicAPI(Conversation):
             raise ProviderError("Add an Anthropic API key to use the Anthropic API.")
         return key
 
-    def _user_turns(self, text):
-        return [{"role": "user", "content": text}]
+    def models(self):
+        try:
+            response = http.request("GET", MODELS_URL, headers=self._headers(), timeout=30)
+        except http.Unreachable:
+            return []
+        listed = response.json().get("data") if response.ok else None
+        return [model["id"] for model in listed if isinstance(model, dict)
+                and isinstance(model.get("id"), str) and model["id"]] if isinstance(listed, list) else []
+
+    images = True
+
+    def _user_turns(self, text, images=()):
+        if not images:
+            return [{"role": "user", "content": text}]
+        return [{"role": "user", "content": [
+            *({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}} for kind, data in images),
+            *([{"type": "text", "text": text}] if text else [])]}]
 
     def _result_turns(self, calls, results):
         return [{"role": "user", "content": [

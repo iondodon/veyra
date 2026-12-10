@@ -357,6 +357,18 @@ class AnthropicAPITests(unittest.TestCase):
         with self.assertRaisesRegex(ProviderError, "Anthropic API key"):
             providers.create("anthropic", context(vault))
 
+    def test_images_go_before_the_question_as_base64_blocks(self):
+        network = Service(message(text("A cat"))).install(self)
+        self.provider().ask("Rules", "What is it?", images=[("image/jpeg", "/9j/4AAQ")])
+        content = network.requests("POST", URL)[0].json()["messages"][-1]["content"]
+        self.assertEqual(content, [{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "/9j/4AAQ"}},
+                                   {"type": "text", "text": "What is it?"}])
+
+    def test_the_model_list_is_the_apis_own(self):
+        listed = {"data": [{"id": "claude-opus-5-5"}, {"id": "claude-sonnet-5-5"}]}
+        Service(routes={"GET https://api.anthropic.com/v1/models": (200, listed)}).install(self)
+        self.assertEqual(self.provider().models(), ["claude-opus-5-5", "claude-sonnet-5-5"])
+
 
 if __name__ == "__main__":
     unittest.main()

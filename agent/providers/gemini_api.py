@@ -15,6 +15,8 @@ from . import Call, Conversation, ProviderError, Turn, api_error, http, valid_co
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DEFAULT_MODEL = "gemini-4-hydrogen"
 MODEL_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
+MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000"
+NOT_CHAT = re.compile(r"embedding|tts|image|live|audio|aqa")
 DECLINED = "Gemini declined this request."
 BLOCKED = {"SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION", "IMAGE_SAFETY"}
 FAILED = {"MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "TOO_MANY_TOOL_CALLS", "MISSING_THOUGHT_SIGNATURE",
@@ -48,6 +50,21 @@ class GeminiAPI(Conversation):
         self.model = model
         self._key()
 
+    def models(self):
+        try:
+            response = http.request("GET", MODELS_URL, headers={"x-goog-api-key": self._key()}, timeout=30)
+        except http.Unreachable:
+            return []
+        listed = response.json().get("models") if response.ok else None
+        found = []
+        for model in listed if isinstance(listed, list) else []:
+            name = str(model.get("name") or "").removeprefix("models/") if isinstance(model, dict) else ""
+            methods = model.get("supportedGenerationMethods") if isinstance(model, dict) else None
+            if (name.startswith("gemini-") and MODEL_NAME.fullmatch(name) and not NOT_CHAT.search(name)
+                    and isinstance(methods, list) and "generateContent" in methods):
+                found.append(name)
+        return found
+
     def _key(self):
         try:
             key = self._vault.api_key("gemini_api")
@@ -57,8 +74,12 @@ class GeminiAPI(Conversation):
             raise ProviderError("Add a Gemini API key to use the Gemini API.")
         return key
 
-    def _user_turns(self, text):
-        return [{"role": "user", "parts": [{"text": text}]}]
+    images = True
+
+    def _user_turns(self, text, images=()):
+        return [{"role": "user", "parts": [
+            *({"inlineData": {"mimeType": kind, "data": data}} for kind, data in images),
+            *([{"text": text}] if text or not images else [])]}]
 
     def _result_turns(self, calls, results):
         parts = []
