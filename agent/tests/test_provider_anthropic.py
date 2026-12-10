@@ -208,6 +208,13 @@ class AnthropicAPITests(unittest.TestCase):
         self.assertEqual([r["tool_use_id"] for r in results], ["tu_1", "tu_2"])
         self.assertEqual([[c["command"] for c in json.loads(r["content"])] for r in results], [["ls"], ["id", "pwd"]])
 
+    def test_text_is_shown_as_it_is_written(self):
+        Service(message(THINKING, text("Hello there"))).install(self)
+        shown = []
+        with providers.streaming(shown.append):
+            self.assertEqual(self.provider().ask("", "hi").text, "Hello there")
+        self.assertEqual(shown, ["Hello", " there"])
+
     def test_thinking_blocks_carry_no_chat_text(self):
         Service(message(THINKING, text("Done"))).install(self)
         self.assertEqual(self.provider().ask("", "hi").text, "Done")

@@ -15,12 +15,13 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import threading
 from urllib.parse import parse_qs, urlsplit
 import uuid
 
 from cancellation import current, kill_group
 
-from . import Call, Conversation, ProviderError, Turn, desktop, installs, web_search
+from . import Call, Conversation, ProviderError, Turn, desktop, emit, installs, partial_text, web_search
 from .code_sign_in import CodeSignIn, stop
 
 DEFAULT_MODEL = "sonnet"
@@ -167,19 +168,26 @@ class ClaudeCode:
     def command(self, *args):
         return desktop.confined([self.binary, "--safe-mode", "--setting-sources", "", *args], keychain=True)
 
-    def run(self, args, *, timeout=15, stdin_text=None):
+    def run(self, args, *, timeout=15, stdin_text=None, on_line=None):
         """Run Claude Code to the end. ``timeout=None`` waits until it finishes or the owner stops
-        the request (raises ``Cancelled``); a timeout raises ``subprocess.TimeoutExpired``."""
+        the request (raises ``Cancelled``); a timeout raises ``subprocess.TimeoutExpired``.
+        ``on_line`` sees each line of its output as it comes (then there is no timeout)."""
         process = subprocess.Popen(
             self.command(*args), env=self.env, cwd=self.directory,
             stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, umask=0o077, start_new_session=True)
         with current().abortable(kill_group(process)):
             try:
-                stdout, stderr = process.communicate(stdin_text, timeout=timeout)
+                if on_line is None:
+                    stdout, stderr = process.communicate(stdin_text, timeout=timeout)
+                else:
+                    stdout, stderr = follow(process, stdin_text, on_line)
             except BaseException:
                 stop(process)
-                process.communicate()
+                try:
+                    process.communicate()
+                except (OSError, ValueError):
+                    pass
                 raise
         return subprocess.CompletedProcess(args, process.returncode, stdout, stderr)
 
@@ -264,14 +272,14 @@ class ClaudeSubscription(Conversation):
 
     def _send(self, instructions, history, search):
         self.client.require_signed_in()
-        args = ["--restricted", "--print", "--output-format", "stream-json", "--verbose",
+        args = ["--restricted", "--print", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
                 "--json-schema", json.dumps(REPLY_SCHEMA), "--tools", "WebSearch" if search else "",
                 *(["--allowedTools", "WebSearch"] if search else []),
                 "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--permission-mode", "dontAsk",
                 "--no-session-persistence", "--model", self._requested,
                 "--system-prompt", instructions + SYSTEM_SUFFIX.format(tools=TOOLS_NOTE[bool(search)])]
         try:
-            result = self.client.run(args, timeout=None,
+            result = self.client.run(args, timeout=None, on_line=Writing().line,
                                      stdin_text=json.dumps({"conversation": history}, ensure_ascii=False))
         except OSError:
             raise ProviderError("Claude Code couldn't start. Sign in again to reinstall it.",
@@ -301,3 +309,60 @@ class ClaudeSubscription(Conversation):
         items = [{"role": "assistant", "content": {"text": text, "commands": commands, "call_id": call_id}}]
         return Turn(items, text, [Call(call_id, commands)] if commands else [],
                     search=web_search.claude_code(events))
+
+
+def follow(process, stdin_text, on_line):
+    """Feed ``stdin_text``, pass each output line to ``on_line`` as it comes, and return the
+    whole (stdout, stderr) once the process ends."""
+    errors = []
+    reader = threading.Thread(target=lambda: errors.append(process.stderr.read()), daemon=True)
+    reader.start()
+    if stdin_text is not None:
+        def feed():
+            try:
+                process.stdin.write(stdin_text)
+                process.stdin.close()
+            except (OSError, ValueError):
+                pass
+        threading.Thread(target=feed, daemon=True).start()
+    lines = []
+    for line in process.stdout:
+        lines.append(line)
+        on_line(line)
+    process.wait()
+    reader.join()
+    return "".join(lines), "".join(errors)
+
+
+class Writing:
+    """Shows the reply's text while Claude writes it. The reply arrives as a JSON answer (its
+    structured output), streamed in pieces; the "text" in it is emitted as it grows."""
+
+    def __init__(self):
+        self.written = {}   # content block index -> the JSON written so far
+        self.shown = ""
+
+    def line(self, line):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            return
+        event = event.get("event") if isinstance(event, dict) and event.get("type") == "stream_event" else None
+        if not isinstance(event, dict):
+            return
+        kind, index = event.get("type"), event.get("index")
+        if kind == "message_start":
+            self.written = {}
+        delta = event.get("delta") if isinstance(event.get("delta"), dict) else {}
+        if kind != "content_block_delta" or not isinstance(index, int):
+            return
+        piece = delta.get("partial_json") if delta.get("type") == "input_json_delta" else (
+            delta.get("text") if delta.get("type") == "text_delta" else None)
+        if not isinstance(piece, str):
+            return
+        self.written[index] = self.written.get(index, "") + piece
+        text = partial_text(self.written[index].lstrip())
+        if text and text.startswith(self.shown) and len(text) > len(self.shown):
+            emit(text[len(self.shown):])
+            self.shown = text
+

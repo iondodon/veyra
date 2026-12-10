@@ -176,13 +176,15 @@ def handler(web):
             if url.path == "/api/access":
                 return self.respond(200, {"signed_in": self.signed_in(), **access.state()})
             if url.path == "/api/events":
+                # ?after=<entry id>[&chat=<id>][&seen=<version>]: with seen, wait for news first.
+                query = parse_qs(url.query)
                 try:
-                    after = int(parse_qs(url.query).get("after", ["0"])[0])
-                    if not 0 <= after < 2 ** 63:
-                        raise ValueError
+                    after, chat, seen = (number(query, name) for name in ("after", "chat", "seen"))
                 except ValueError:
                     return self.respond(400, {"error": "Invalid message cursor."})
-                return self.respond(200, app.events(after))
+                return self.respond(*app.events(after or 0, chat, wait=seen is not None, seen=seen))
+            if url.path == "/api/chats":
+                return self.respond(*app.chats())
             if url.path == "/api/keys":
                 return self.respond(200, app.key_settings())
             if url.path not in web.pages:
@@ -203,7 +205,8 @@ def handler(web):
                 return self.respond(refused[0], {"error": refused[1]})
             accounts = {"/api/sign-in": self.sign_in, "/api/sign-out": self.sign_out, PASSWORD: self.set_password}
             actions = {"/api/messages": app.submit, "/api/cancel": app.cancel, "/api/keys": app.save_key,
-                       "/api/sign-in-code": app.sign_in_code, "/api/web-search": app.set_web_search}
+                       "/api/sign-in-code": app.sign_in_code, "/api/web-search": app.set_web_search,
+                       "/api/chats/rename": app.rename_chat, "/api/chats/delete": app.delete_chat}
             if path not in accounts and path not in actions:
                 return self.respond(404, {"error": "Page not found."})
             payload = self.json_body(body, limit)
@@ -280,6 +283,16 @@ def handler(web):
             return REFUSED
 
     return Handler
+
+
+def number(query, name):
+    """A whole number in the query, or None when it isn't there. ValueError if it's malformed."""
+    if name not in query:
+        return None
+    value = int(query[name][0])
+    if not 0 <= value < 2 ** 63:
+        raise ValueError
+    return value
 
 
 def with_update_monitor(html, version):

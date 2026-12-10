@@ -192,7 +192,10 @@ class ChatGPTPlanTests(unittest.TestCase):
             completed(message("Next")),
         )
         provider = self.provider()
-        self.assertEqual(provider.ask("", "hello").text, "Hello world")
+        shown = []
+        with providers.streaming(shown.append):
+            self.assertEqual(provider.ask("", "hello").text, "Hello world")
+        self.assertEqual(shown, ["Hello", " world"])  # each piece once, as it was written
         provider.ask("", "next")
         self.assertEqual(self.bodies(network)[1]["input"][1], {"role": "assistant", "content": "Hello world"})
 

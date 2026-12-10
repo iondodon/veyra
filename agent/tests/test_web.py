@@ -209,17 +209,22 @@ class Chat(WebTest):
 class Sessions(WebTest):
     notes = {"summary": "A new log.", "instructions": "Open the chat.", "links": [{"label": "Chat", "path": "/"}]}
 
-    def test_restart_starts_a_clean_session_and_keeps_history_saved(self):
+    def test_a_restart_is_a_new_session_and_the_chat_carries_on(self):
         self.say("Before restart")
         first = self.events()
         self.stop()
         self.start()
         second = self.events()
         self.assertNotEqual(first["status"]["session_id"], second["status"]["session_id"])
-        self.assertNotIn("Before restart", [event["text"] for event in second["events"]])
-        self.assertIn("Before restart", [event["text"] for event in self.app.store.events_after(0)])
+        self.assertEqual(second["chat"]["id"], first["chat"]["id"])
+        self.assertEqual(second["chat"]["title"], "Before restart")
+        self.assertIn("Before restart", [event["text"] for event in second["events"]])
 
-    def test_release_notes_are_announced_once_per_start_when_ready(self):
+    def test_release_notes_are_announced_once_per_start_in_the_chat_used_last(self):
+        self.assertEqual(self.events()["events"], [])  # No chat yet: nowhere to announce it.
+        self.say("Before restart")
+        self.stop()
+        self.start()
         updates = [event for event in self.events()["events"] if event["kind"] == "update"]
         self.assertEqual(len(updates), 1)
         self.assertEqual(updates[0]["title"], "A new log.")

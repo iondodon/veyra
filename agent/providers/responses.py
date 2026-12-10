@@ -8,7 +8,7 @@ import json
 
 from vault import VaultError
 
-from . import (Call, Conversation, ProviderError, Turn, api_error, http, valid_commands)
+from . import (Call, Conversation, ProviderError, Turn, api_error, emit, http, valid_commands)
 from . import web_search
 from .chatgpt import RESOURCE, error_code, plan_error, plan_models
 
@@ -119,6 +119,8 @@ class ResponsesProvider(Conversation):
                 if not isinstance(piece, str) or not all(isinstance(part, int) for part in key):
                     raise http.Unreadable()
                 texts[key] = texts.get(key, "") + piece if kind.endswith("delta") else piece
+                if kind.endswith("delta"):
+                    emit(piece)  # shown as it is written
             elif kind == "response.completed":
                 final = event.get("response")
             elif kind == "response.failed":

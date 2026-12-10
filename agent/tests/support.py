@@ -16,19 +16,31 @@ class FakeProvider:
         self.asked, self.reported = [], []
         self.searching = []      # the web_search flag of each request, in order
         self.forgotten = 0
+        self.memory = []         # what the model remembers: ["user", text], ["assistant", text], ...
 
     def ask(self, instructions, text, *, web_search=False):
         self.asked.append(text)
         self.searching.append(web_search)
-        return self.next_reply()
+        reply = self.next_reply()
+        self.memory += [["user", text], ["assistant", reply.text]]
+        return reply
 
     def report(self, instructions, results, *, web_search=False):
         self.reported.append(results)
         self.searching.append(web_search)
-        return self.next_reply()
+        reply = self.next_reply()
+        self.memory += [["results", len(results)], ["assistant", reply.text]]
+        return reply
 
     def forget(self):
         self.forgotten += 1
+        self.memory = []
+
+    def remember(self):
+        return [list(item) for item in self.memory]
+
+    def recall(self, history):
+        self.memory = [list(item) for item in history]
 
     def next_reply(self):
         reply = self.replies.pop(0) if self.replies else Reply("Done.", [])

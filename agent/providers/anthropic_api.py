@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 from vault import VaultError
 
-from . import Call, Conversation, ProviderError, Turn, api_error, http, valid_commands, web_search
+from . import Call, Conversation, ProviderError, Turn, api_error, emit, http, valid_commands, web_search
 
 URL = "https://api.anthropic.com/v1/messages"
 MODEL_URL = "https://api.anthropic.com/v1/models/{model}"
@@ -216,6 +216,11 @@ def assemble(events, request_id=None):
                 if not isinstance(delta.get("partial_json"), str):
                     return None
                 inputs.setdefault(index, []).append(delta["partial_json"])
+            elif delta.get("type") == "text_delta" and isinstance(delta.get("text"), str):
+                if not isinstance(block.get("text"), str):
+                    return None
+                block["text"] += delta["text"]
+                emit(delta["text"])  # shown as it is written
             elif delta.get("type") == "citations_delta":
                 block.setdefault("citations", []).append(delta.get("citation"))
             else:  # text_delta, thinking_delta, signature_delta, ...: extend the field it names

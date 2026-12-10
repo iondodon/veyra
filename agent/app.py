@@ -3,8 +3,12 @@
 
 It serves on VEYRA_WEB_PORT (8397 unless set). Once it serves, it says READY=1 on NOTIFY_SOCKET,
 the way any service tells systemd, and SIGTERM stops it. One worker thread handles chat messages in
-order. The web server only records messages, queues them, reads the chat log and status, and can
-stop the message being handled.
+order, whichever chat they belong to. The web server only records messages, queues them, reads the
+chats and status, and can stop the message being handled.
+
+Pages wait for news instead of asking again and again: every change (an entry, a piece of the reply
+being written, a status change) moves ``version`` on, and ``events(..., wait=True)`` returns as soon
+as it differs from the one the page last saw.
 """
 
 import json
@@ -27,6 +31,7 @@ from cancellation import Cancellation
 from conversation import Conversation, NAMES
 from intents import approval_answer
 import providers
+from providers import streaming
 from release_notes import load_notes
 from store import PAGE_SIZE, Store
 from vault import API_KEY_NAMES, Vault, VaultError
@@ -35,6 +40,8 @@ AGENT = Path(__file__).resolve().parent
 ROOT = AGENT.parent
 PROMPT = AGENT / "initial_prompt.md"
 DEFAULT_WEB_PORT = 8397
+WAIT_SECONDS = 20        # the longest a page's request waits for news
+ACTIVE_CHAT = "active_chat"   # setting: the chat used last, where Veyra's own news goes
 
 
 def running_commit(root):
@@ -61,9 +68,14 @@ class App:
         self.vault = Vault(state / "secrets", env=env)
         self.commit = running_commit(root)
         self.notes = load_notes(root / "agent/release_notes.json")
-        # Every start is a new session: open pages reload, and earlier chat stays saved but hidden.
+        # Every start is a new session: open pages reload into it. Chats carry on.
         self.session_id = secrets.token_hex(12)
-        self.session_start = self.store.last_event_id()
+        chat = self.store.setting(ACTIVE_CHAT)
+        self.active_chat = chat if isinstance(chat, int) and self.store.chat(chat) else None
+        self.version = 0       # moves on with every change a page should see
+        self.news = threading.Condition()
+        self.draft = None      # the reply being written: {"chat", "text"}
+        self.working_chat = None  # the chat of the message being handled
         self.ready = False
         self.busy = False
         self.job = None        # the Cancellation of the message being handled, while busy
@@ -74,10 +86,24 @@ class App:
                                     gemini_dir=state / "secrets/gemini", tools_dir=state / "tools")
         self.conversation = Conversation(post=self.post, settings=self.store, context=context,
                                          instructions=load_instructions(self.commit), root=root,
-                                         **conversation_options)
+                                         notify=self.touch, **conversation_options)
 
-    def post(self, text, *, role="assistant", kind="message", **fields):
-        """Add an entry to the chat log. API keys never reach it, in the text or any other field."""
+    def touch(self):
+        """Something a page shows changed: wake the pages waiting for news."""
+        with self.news:
+            self.version += 1
+            self.news.notify_all()
+
+    def use_chat(self, chat):
+        """Make ``chat`` the active one: Veyra's own news goes there."""
+        if chat != self.active_chat:
+            self.active_chat = chat
+            self.store.set_setting(ACTIVE_CHAT, chat)
+
+    def post(self, text, *, role="assistant", kind="message", chat=None, **fields):
+        """Add an entry to a chat (the active one unless named; a new one if there is none) and
+        return its id. API keys never reach it, in the text or any other field. An entry from
+        Veyra ends the reply being written."""
         def hide(value):
             if isinstance(value, str):
                 return self.vault.redact(value)
@@ -86,30 +112,52 @@ class App:
             if isinstance(value, dict):
                 return {name: hide(item) for name, item in value.items()}
             return value
-        self.store.append({"role": role, "kind": kind, "text": hide(str(text)),
-                           **{name: hide(value) for name, value in fields.items()}})
+        if chat is None:
+            if self.active_chat is None:
+                self.use_chat(self.store.create_chat())
+            chat = self.active_chat
+        entry = self.store.append(chat, {"role": role, "kind": kind, "text": hide(str(text)),
+                                         **{name: hide(value) for name, value in fields.items()}})
+        if role != "user" and self.draft and self.draft["chat"] == chat:
+            self.draft = None
+        self.touch()
+        return entry
+
+    def write(self, text):
+        """A piece of the reply the model is writing, shown until the reply is posted."""
+        chat = self.working_chat
+        if chat is None:
+            return
+        if self.draft is None or self.draft["chat"] != chat:
+            self.draft = {"chat": chat, "text": ""}
+        self.draft["text"] += self.vault.redact(text)
+        self.touch()
 
     # The worker --------------------------------------------------------------------------
 
     def run(self):
         try:
-            self.conversation.start()
+            self.conversation.start(self.active_chat)
         except Exception as error:  # Still open the chat, so the owner can see what happened.
             self.post(f"Veyra couldn't finish starting: {error}", role="system", kind="error")
-        if self.notes:
+        if self.notes and self.active_chat is not None:
+            # The new version shows up in the chat used last, usually the one that asked for it.
             self.post(self.notes["instructions"], kind="update", title=self.notes["summary"],
                       links=self.notes["links"], commit=self.commit)
         self.ready = True
+        self.touch()
         while (item := self.inbox.get()) is not None:
             job, message = item
             try:
-                with cancellation.scope(job):
+                with cancellation.scope(job), streaming(self.write):
                     self.conversation.handle(*message)
             except Exception as error:
-                self.post(f"Veyra couldn't complete that request: {error}", role="system", kind="error")
+                self.post(f"Veyra couldn't complete that request: {error}", role="system", kind="error",
+                          chat=self.working_chat)
             finally:
                 with self.lock:
-                    self.busy, self.job = False, None
+                    self.busy, self.job, self.working_chat, self.draft = False, None, None, None
+                self.touch()
 
     def stop(self):
         with self.lock:
@@ -117,6 +165,7 @@ class App:
         if job:
             job.cancel()
         self.inbox.put(None)
+        self.touch()
 
     # What the web server asks ------------------------------------------------------------
 
@@ -124,18 +173,80 @@ class App:
         service = dict(self.conversation.status)
         service["sign_in_step"] = self.conversation.sign_in_step()
         approval_id = service.pop("approval_id")
+        approval_chat = service.pop("approval_chat")
         job = self.job
         working = int(time.monotonic() - self.started) if job else None
+        draft = self.draft
         return {"ready": self.ready, "busy": self.busy, "working_seconds": working,
-                "stopping": bool(job and job.cancelled),
-                "approval_id": approval_id, "service": service,
+                "working_chat": self.working_chat, "stopping": bool(job and job.cancelled),
+                "approval_id": approval_id, "approval_chat": approval_chat, "service": service,
+                "draft": dict(draft) if draft else None, "active_chat": self.active_chat,
+                "version": self.version,
                 "session_id": self.session_id, "ui_version": self.session_id, "commit": self.commit}
 
-    def events(self, after):
-        start = max(after, self.session_start)
-        events = self.store.events_after(start)
-        return {"events": events, "cursor": events[-1]["id"] if events else start,
-                "has_more": len(events) == PAGE_SIZE, "status": self.status()}
+    def events(self, after, chat=None, wait=False, seen=None):
+        """A chat's entries after ``after`` (the active chat unless named), with the status.
+        ``wait`` first waits up to WAIT_SECONDS for news after ``seen``, the version the page has."""
+        if wait and seen is not None:
+            with self.news:
+                self.news.wait_for(lambda: self.version != seen, timeout=WAIT_SECONDS)
+        chat = self.active_chat if chat is None else chat
+        found = self.store.chat(chat) if chat is not None else None
+        if chat is not None and found is None:
+            return 404, {"error": "That chat no longer exists."}
+        status = self.status()
+        events = self.store.events_after(chat, after) if found else []
+        return 200, {"events": events, "cursor": events[-1]["id"] if events else after,
+                     "has_more": len(events) == PAGE_SIZE, "chat": found,
+                     "editable": self.editable(chat) if found else [], "status": status}
+
+    def editable(self, chat):
+        """The ids of a chat's questions that can be edited, or asked again for a new reply."""
+        memory = self.store.memory(chat)
+        marks = memory.get("marks") if isinstance(memory, dict) else None
+        return sorted(int(entry) for entry in marks) if isinstance(marks, dict) else []
+
+    def chats(self):
+        return 200, {"chats": [{**chat, "title": chat["title"] or "New chat"} for chat in self.store.chats()],
+                     "active_chat": self.active_chat, "working_chat": self.working_chat}
+
+    def chat_id(self, payload, name="chat"):
+        """The chat a request names: (id, None), or (None, (status, answer)) when it can't be used."""
+        chat = payload.get(name) if isinstance(payload, dict) else None
+        if type(chat) is not int or self.store.chat(chat) is None:
+            return None, (404, {"error": "That chat no longer exists."})
+        return chat, None
+
+    def rename_chat(self, payload):
+        chat, problem = self.chat_id(payload)
+        if problem:
+            return problem
+        title = payload.get("title")
+        if not isinstance(title, str) or not " ".join(title.split()):
+            return 400, {"error": "Enter a name for the chat."}
+        self.store.rename_chat(chat, " ".join(title.split()))
+        self.touch()
+        return 200, {"ok": True}
+
+    def delete_chat(self, payload):
+        chat, problem = self.chat_id(payload)
+        if problem:
+            return problem
+        with self.lock:
+            if self.busy and self.working_chat == chat:
+                return 409, {"error": "Veyra is working in this chat. Stop it first, then delete the chat."}
+            if self.conversation.status["approval_chat"] == chat:
+                return 409, {"error": "A command request waits in this chat. Answer it first, then delete the chat."}
+            self.store.delete_chat(chat)
+            if self.active_chat == chat:
+                self.active_chat = None
+                self.store.delete_setting(ACTIVE_CHAT)
+        self.touch()
+        return 200, {"ok": True}
+
+    def title(self, chat):
+        found = self.store.chat(chat)
+        return f"“{found['title']}”" if found and found["title"] else "another chat"
 
     def submit(self, payload):
         if not isinstance(payload, dict):
@@ -147,17 +258,53 @@ class App:
         if self.vault.contains_secret(text):
             return 400, {"error": "Use the private API key form to save keys securely.", "open_api_keys": True}
         approval_id = payload.get("approval_id") if isinstance(payload.get("approval_id"), str) else None
+        # No "chat": the active chat. "chat": null starts a new one.
+        new = "chat" in payload and payload["chat"] is None
+        chat = None
+        if "chat" in payload and not new:
+            chat, problem = self.chat_id(payload)
+            if problem:
+                return problem
+        replace = payload.get("replace")
+        if replace is not None and (type(replace) is not int or chat is None):
+            return 400, {"error": "Choose the message to replace."}
         with self.lock:
             if not self.ready:
                 return 503, {"error": "Veyra is starting. Please wait a moment."}
+            if not new and chat is None:
+                chat = self.active_chat
+            status = self.conversation.status
             if self.busy:
-                return 409, {"error": "Veyra is still working on your last message."}
-            if approval_answer(text) and (not approval_id or approval_id != self.conversation.status["approval_id"]):
+                if self.working_chat == chat:
+                    return 409, {"error": "Veyra is still working on your last message."}
+                return 409, {"error": f"Veyra is working in {self.title(self.working_chat)}. "
+                                      "Wait for it to finish, or stop it."}
+            if approval_answer(text) and (not approval_id or approval_id != status["approval_id"]
+                                          or status["approval_chat"] not in (None, chat)):
                 return 409, {"error": "That command request is no longer active."}
+            if status["approval_id"] and status["approval_chat"] not in (None, chat) and not new:
+                return 409, {"error": f"A command request waits in {self.title(status['approval_chat'])}. "
+                                      "Answer it first."}
+            if status["approval_id"] and status["approval_chat"] is not None and new:
+                return 409, {"error": f"A command request waits in {self.title(status['approval_chat'])}. "
+                                      "Answer it first."}
+            if replace is not None:
+                question = self.store.event(chat, replace)
+                if not question or question.get("role") != "user" or replace not in self.editable(chat):
+                    return 409, {"error": "That message can't be changed any more."}
+            if new or chat is None:
+                chat = self.store.create_chat(" ".join(text.split()))
+            elif not (self.store.chat(chat) or {}).get("title"):
+                self.store.rename_chat(chat, " ".join(text.split()))
+            self.use_chat(chat)
+            if replace is not None:
+                self.store.hide_from(chat, replace)
+                self.post("", role="system", kind="rewind", chat=chat, start=replace)
             self.busy, self.job, self.started = True, Cancellation(), time.monotonic()
-            self.post(text, role="user")
-            self.inbox.put((self.job, (text, approval_id)))
-        return 202, {"ok": True}
+            self.working_chat, self.draft = chat, None
+            entry = self.post(text, role="user", chat=chat)
+            self.inbox.put((self.job, (text, approval_id, chat, entry, replace)))
+        return 202, {"ok": True, "chat": chat}
 
     def cancel(self, payload):
         """Stop the message being handled: whatever it is waiting for ends at once."""
@@ -166,6 +313,7 @@ class App:
         if job is None:
             return 409, {"error": "Veyra isn't working on a request."}
         job.cancel()
+        self.touch()
         return 202, {"ok": True}
 
     def sign_in_code(self, payload):

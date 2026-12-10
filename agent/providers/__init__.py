@@ -12,9 +12,19 @@ back to API billing, and API keys never imply a choice.
 
 ``web_search`` offers the service's own hosted web search for that request. The service runs the
 search itself; Veyra never runs a search tool locally. ``reply.search`` says what it did.
+
+A reply's text can be watched as the model writes it:
+
+    with streaming(lambda text: print(text, end="")):
+        reply = provider.ask(instructions, "Hello")
+
+Services that stream call ``emit`` with each new piece of text; the others say nothing until the
+reply is complete. What is emitted is only for showing: the reply itself is what ``ask`` returns.
 """
 
+from contextlib import contextmanager
 from dataclasses import dataclass
+import threading
 from pathlib import Path
 import re
 from typing import Mapping
@@ -27,6 +37,88 @@ NAMES = ("chatgpt", "claude", "gemini_plan", "openai", "anthropic", "gemini_api"
 LABELS = {"chatgpt": "ChatGPT subscription", "claude": "Claude subscription", "gemini_plan": "Gemini subscription",
           "openai": "OpenAI API", "anthropic": "Anthropic API", "gemini_api": "Gemini API"}
 SUBSCRIPTIONS = ("chatgpt", "claude", "gemini_plan")
+
+_listener = threading.local()
+
+
+@contextmanager
+def streaming(callback):
+    """Send the text the model writes, piece by piece, to ``callback`` in this thread."""
+    previous = getattr(_listener, "callback", None)
+    _listener.callback = callback
+    try:
+        yield
+    finally:
+        _listener.callback = previous
+
+
+def emit(text):
+    """A piece of reply text the model just wrote. Does nothing unless someone is listening."""
+    callback = getattr(_listener, "callback", None)
+    if callback is not None and text:
+        callback(text)
+
+
+ESCAPES = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
+
+
+def partial_text(fragment, key="text"):
+    """The ``key`` string of a JSON object that is still being written, as far as it goes, or None
+    before it starts. For services whose reply text arrives inside a JSON answer."""
+    depth, expecting, last, index = 0, "key", None, 0
+    while index < len(fragment):
+        char = fragment[index]
+        if char in "{[":
+            depth += 1
+            expecting = "key" if char == "{" else "value"
+        elif char in "}]":
+            depth -= 1
+        elif char == ":" and depth == 1:
+            expecting = "value"
+        elif char == "," and depth == 1:
+            expecting = "key"
+        elif char == '"':
+            value, end = _string(fragment, index + 1)
+            if depth == 1 and expecting == "value" and last == key:
+                return value
+            if depth == 1 and expecting == "key":
+                last = value
+            if end is None:
+                return None
+            index = end
+            continue
+        index += 1
+    return None
+
+
+def _string(fragment, start):
+    """A JSON string's text from ``start`` (just after its opening quote) and the index after its
+    closing quote; None for the index when the string isn't finished yet."""
+    out, index = [], start
+    while index < len(fragment):
+        char = fragment[index]
+        if char == '"':
+            return "".join(out), index + 1
+        if char != "\\":
+            out.append(char)
+            index += 1
+            continue
+        code = fragment[index + 1:index + 2]
+        if code == "u":
+            digits = fragment[index + 2:index + 6]
+            if len(digits) < 4:
+                break
+            try:
+                out.append(chr(int(digits, 16)))
+            except ValueError:
+                break
+            index += 6
+        elif code in ESCAPES:
+            out.append(ESCAPES[code])
+            index += 2
+        else:
+            break
+    return "".join(out), None
 
 
 @dataclass(frozen=True)
@@ -187,6 +279,15 @@ class Conversation:
 
     def forget(self):
         self._history, self._waiting = [], None
+
+    def remember(self):
+        """The conversation so far, as JSON-ready data, to give back to ``recall`` later."""
+        return list(self._history)
+
+    def recall(self, history):
+        """Continue a conversation ``remember`` returned, or its first entries: a chat picked up
+        again, or one rewound to before an edited message. Commands waiting for results are dropped."""
+        self._history, self._waiting = list(history), None
 
     def _exchange(self, instructions, turns, web_search):
         turn = self._send(instructions, self._history + turns, web_search)

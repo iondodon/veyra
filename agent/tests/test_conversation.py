@@ -60,15 +60,17 @@ class ConversationTest(unittest.TestCase):
 
 
 class FirstStart(ConversationTest):
-    def test_first_start_offers_every_service_and_waits_for_a_choice(self):
+    def test_first_start_waits_quietly_for_a_choice(self):
+        # The chat page offers the services on an empty chat; nothing is posted.
         self.conversation.start()
-        self.assertEqual(self.events[0]["kind"], "setup")
-        self.assertIn("ChatGPT subscription", self.events[0]["text"])
-        self.assertIn("Claude subscription", self.events[0]["text"])
-        self.assertIn("API key form", self.events[0]["text"])
+        self.assertEqual(self.events, [])
+        self.say("/start")
+        self.assertEqual(self.events[-1]["kind"], "setup")
+        self.assertIn("ChatGPT subscription", self.events[-1]["text"])
+        self.assertIn("API key form", self.events[-1]["text"])
         self.assertEqual(self.conversation.status, {"provider": None, "model": None, "connected": False,
                                                     "sign_in_url": None, "code_shown_by": None, "pastes": None,
-                                                    "approval_id": None, "web_search": True})
+                                                    "approval_id": None, "approval_chat": None, "web_search": True})
         self.assertEqual(self.world.logins + [p.name for p in self.world.created], [])
 
     def test_chat_before_choosing_points_to_setup_without_a_model(self):
@@ -394,7 +396,7 @@ class LoggingOut(ConversationTest):
         self.assertEqual(self.world.logouts, ["chatgpt"])
         self.assertEqual(self.conversation.status, {"provider": None, "model": None, "connected": False,
                                                     "sign_in_url": None, "code_shown_by": None, "pastes": None,
-                                                    "approval_id": None, "web_search": True})
+                                                    "approval_id": None, "approval_chat": None, "web_search": True})
         self.assertEqual(self.events[-1]["kind"], "setup")
         self.assertTrue(self.events[-1]["text"].startswith("Signed out of ChatGPT."))
         self.assertEqual(provider.asked, ["List"])

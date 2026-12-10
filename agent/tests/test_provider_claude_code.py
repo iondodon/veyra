@@ -347,7 +347,8 @@ class ClaudeCodeTests(unittest.TestCase):
                 except Cancelled as stopped:
                     outcome.append(stopped)
         with patch.object(claude_code.subprocess.Popen, "communicate", autospec=True,
-                          side_effect=claude_code.subprocess.Popen.communicate) as communicate:
+                          side_effect=claude_code.subprocess.Popen.communicate) as communicate, \
+                patch.object(claude_code, "follow", side_effect=claude_code.follow) as followed:
             worker = threading.Thread(target=ask)
             worker.start()
             child = self.fake / "reply.1.child"
@@ -361,10 +362,30 @@ class ClaudeCodeTests(unittest.TestCase):
         self.assertIsInstance(outcome[0], Cancelled)
         self.assertTrue(gone(int(child.read_text())))  # Claude Code's own children end too.
         self.assertEqual(provider._history, [])
-        # The reply waited with no time limit; only the sign-in checks have one.
+        # The reply was followed line by line with no time limit; only the sign-in checks have one.
+        self.assertEqual(followed.call_count, 1)
         timeouts = [call.kwargs.get("timeout") for call in communicate.call_args_list]
-        self.assertIn(None, timeouts)
         self.assertEqual({timeout for timeout in timeouts if timeout is not None}, {15})
+
+    def test_the_reply_text_is_shown_as_claude_writes_it(self):
+        answer = json.dumps({"text": "Hello \"there\"\nfriend", "commands": []})
+        pieces = [answer[:5], answer[5:14], answer[14:23], answer[23:]]
+
+        def partial(index, piece):
+            return {"type": "stream_event", "event": {"type": "content_block_delta", "index": index,
+                                                      "delta": {"type": "input_json_delta", "partial_json": piece}}}
+        events = [{"type": "stream_event", "event": {"type": "message_start", "message": {}}},
+                  partial(0, '{"query": "not shown"}'),
+                  *[partial(1, piece) for piece in pieces]]
+        self.write("reply.1", reply('Hello "there"\nfriend', events=events))
+        shown = []
+        with providers.streaming(shown.append):
+            answer = providers.create("claude", self.context()).ask("Veyra", "Hi")
+        self.assertEqual(answer.text, 'Hello "there"\nfriend')
+        self.assertEqual("".join(shown), 'Hello "there"\nfriend')
+        self.assertGreater(len(shown), 1)
+        command = self.args([call for call in self.calls() if call["stdin"] is not None][-1])
+        self.assertIn("--include-partial-messages", command)
 
     def test_requests_recheck_the_subscription_and_never_fall_back_to_the_api(self):
         provider = providers.create("claude", self.context(ANTHROPIC_API_KEY="sk-paid-key"))

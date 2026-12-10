@@ -78,12 +78,23 @@ class Storage(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.root = Path(self.directory.name)
 
-    def test_store_keeps_events_and_settings_privately(self):
+    def test_store_keeps_chats_and_settings_privately(self):
         store = Store(self.root / "veyra.db")
-        first = store.append({"role": "user", "kind": "message", "text": "Hello"})
-        store.append({"role": "assistant", "kind": "message", "text": "Hi"})
-        self.assertEqual([e["text"] for e in store.events_after(first - 1)], ["Hello", "Hi"])
-        self.assertEqual(store.last_event_id(), first + 1)
+        chat, other = store.create_chat("Hello"), store.create_chat()
+        first = store.append(chat, {"role": "user", "kind": "message", "text": "Hello"})
+        store.append(other, {"role": "user", "kind": "message", "text": "Elsewhere"})
+        store.append(chat, {"role": "assistant", "kind": "message", "text": "Hi"})
+        self.assertEqual([e["text"] for e in store.events_after(chat, first - 1)], ["Hello", "Hi"])
+        self.assertEqual(store.last_event_id(), first + 2)
+        self.assertEqual([found["id"] for found in store.chats()], [chat, other])  # the latest used first
+        store.set_memory(chat, {"history": [1, 2]})
+        self.assertEqual(Store(self.root / "veyra.db").memory(chat), {"history": [1, 2]})
+        store.hide_from(chat, first + 2)
+        self.assertEqual([e["text"] for e in store.events_after(chat)], ["Hello"])
+        self.assertTrue(store.rename_chat(other, "Other"))
+        self.assertTrue(store.delete_chat(chat))
+        self.assertEqual(store.chats(), [{"id": other, "title": "Other", "updated": store.chat(other)["updated"]}])
+        self.assertEqual((store.events_after(chat), store.memory(chat)), ([], None))
         self.assertIsNone(store.setting("provider"))
         store.set_setting("provider", "claude")
         self.assertEqual(Store(self.root / "veyra.db").setting("provider"), "claude")
