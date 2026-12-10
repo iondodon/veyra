@@ -11,7 +11,7 @@
 
 :root{
   /* Light: fog ground, paper surfaces, evergreen ink and buttons. */
-  --evergreen:#142f2a; --evergreen-2:#1f433b; --on-evergreen:#f8faf7;
+  --evergreen:#142f2a; --evergreen-2:#1f433b; --on-evergreen:#f8faf7; --heading:#142f2a;
   --fog:#e9efeb; --fog-2:#dde6e0; --paper:#f8faf7; --side:#e1e9e4; --selected:#d2ded7;
   --ink:#10241f; --moss:#53635b; --quiet:#6f7f77;
   --line:#cbd6cf; --rail:#c3d0c8; --control:#788a80;
@@ -46,10 +46,10 @@
   font-family:var(--sans);color:var(--ink);background:var(--fog);font-synthesis:none;color-scheme:light;
   -webkit-text-size-adjust:100%;text-size-adjust:100%;
 }
-/* Dark: a deep evergreen ground, never near-black. Evergreen and paper trade places, so buttons
-   become mint with dark text and headings turn mint. */
+/* Dark: a deep evergreen ground, never near-black. Evergreen and paper trade places, so the main
+   buttons become mint with dark text. Headings stay in ink: mint is kept for what acts or is live. */
 :root[data-theme=dark]{
-  --evergreen:#9aebd4; --evergreen-2:#b8f2e1; --on-evergreen:#0f2420;
+  --evergreen:#9aebd4; --evergreen-2:#b8f2e1; --on-evergreen:#0f2420; --heading:#eef4f1;
   --fog:#0f2420; --fog-2:#1b3832; --paper:#163029; --side:#0c1e1a; --selected:#21423a;
   --ink:#e2ece7; --moss:#a2b8ae; --quiet:#8aa197;
   --line:#2b4a42; --rail:#2f5047; --control:#6f8b80;
@@ -85,12 +85,15 @@ code{font-family:var(--mono);font-size:.88em}
 
 /* ---------- Top bar (also the sign-in page's) ---------- */
 .topbar{position:relative;z-index:5;flex-shrink:0;display:flex;align-items:center;gap:12px;height:calc(var(--bar) + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(20px,env(safe-area-inset-right)) 0 max(20px,env(safe-area-inset-left));background:var(--fog);border-bottom:1px solid var(--line)}
-.brand{display:inline-flex;align-items:center;gap:10px;flex-shrink:0;color:var(--evergreen);text-decoration:none;font:700 22px/1 var(--display);letter-spacing:.01em}
+.brand{display:inline-flex;align-items:center;gap:10px;flex-shrink:0;color:var(--heading);text-decoration:none;font:700 22px/1 var(--display);letter-spacing:.01em}
 .mark{display:block;width:28px;height:28px;flex-shrink:0;border-radius:7px}
 #chat-title{flex:1;min-width:0;margin:0;overflow:hidden;font:600 15px/1.3 var(--sans);color:var(--ink);text-overflow:ellipsis;white-space:nowrap}
 #connection{display:inline-flex;align-items:center;gap:8px;flex-shrink:0;font-size:13px;color:var(--moss);white-space:nowrap}
 #connection::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--control)}
-#connection.online::before{background:var(--jade)}
+/* Only a lost connection is news; while connected the bar stays quiet. */
+#connection.online{display:none}
+#connection:not(.online){color:var(--rust)}
+#connection:not(.online)::before{background:var(--rust)}
 #open-sidebar,#new-chat-top{display:none}
 
 /* ---------- Shell: the chat list beside the conversation ---------- */
@@ -105,20 +108,26 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 .new-chat{display:flex;align-items:center;gap:10px;margin:6px 12px 10px;min-height:42px;padding:8px 14px 8px 12px;border:1px solid var(--control);border-radius:12px;background:var(--paper);color:var(--evergreen);font-size:14.5px;font-weight:600;text-align:left;--icon:var(--i-plus)}
 .new-chat:hover{border-color:var(--evergreen)}
 .new-chat[aria-current=true]{border-color:var(--evergreen);box-shadow:inset 0 0 0 1px var(--evergreen)}
-#chat-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 8px 16px}
-#chat-list h2{margin:16px 10px 6px;font-size:12.5px;font-weight:600;color:var(--moss)}
-#chat-list h2:first-child{margin-top:6px}
+/* The chat list is a log too: the chats hang on the same rail as Veyra's work, newest first, and
+   each marker says the chat's state: a ring, filled for the open chat; a jade dot while Veyra works
+   in it; a resin diamond while a command request waits there. */
+#chat-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 8px 16px;--rail-x:13px}
+#chat-list h2,#chat-list ul{background:linear-gradient(var(--rail),var(--rail)) calc(var(--rail-x) - 1px) 0/2px 100% no-repeat}
+#chat-list h2{margin:0;padding:18px 10px 6px 36px;font-size:12.5px;font-weight:600;color:var(--moss)}
+#chat-list h2:first-child{padding-top:6px;background-position:calc(var(--rail-x) - 1px) 10px}
 #chat-list ul{margin:0;padding:0;list-style:none}
+#chat-list ul:last-child{background-size:2px calc(100% - 19px)}
 .no-chats{margin:10px;font-size:13.5px;color:var(--moss)}
-.chat-item{position:relative;display:flex;align-items:center;border-radius:10px}
+.chat-item{position:relative;display:flex;align-items:center;margin-left:26px;border-radius:10px}
 .chat-item:hover,.chat-item:focus-within{background:var(--fog-2)}
 .chat-item[aria-current=true]{background:var(--selected)}
 .chat-open{flex:1;min-width:0;display:flex;align-items:center;gap:8px;min-height:38px;padding:7px 10px;border:0;border-radius:10px;background:transparent;color:var(--ink);font-size:14.5px;text-align:left}
 .chat-open span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-item[aria-current=true] .chat-open{font-weight:500}
-/* A chat Veyra is working in carries a jade dot; one waiting for a command answer, a resin diamond. */
-.chat-open[data-state]::after{content:"";flex-shrink:0;margin-left:auto;width:8px;height:8px;border-radius:50%;background:var(--jade)}
-.chat-open[data-state=approval]::after{width:8px;height:8px;border-radius:1px;background:var(--resin-edge);transform:rotate(45deg)}
+.chat-open::before{content:"";position:absolute;left:calc(var(--rail-x) - 26px - 5px);top:50%;width:10px;height:10px;margin-top:-5px;border:2px solid var(--control);border-radius:50%;background:var(--side)}
+.chat-item[aria-current=true] .chat-open::before{border-color:var(--evergreen);background:radial-gradient(circle,var(--evergreen) 0 2px,var(--side) 2.5px)}
+.chat-open[data-state=working]::before{border:0;background:var(--jade);box-shadow:0 0 0 3px var(--jade-wash)}
+.chat-open[data-state=approval]::before{left:calc(var(--rail-x) - 26px - 5px);width:10px;height:10px;border:0;border-radius:1px;background:var(--resin-edge);transform:rotate(45deg)}
 .chat-more{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:32px;height:32px;margin-right:3px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--moss);opacity:0;--icon:var(--i-more)}
 .chat-item:hover .chat-more,.chat-item:focus-within .chat-more,.chat-more[aria-expanded=true]{opacity:1}
 .chat-more:hover{background:var(--fog);color:var(--ink)}
@@ -157,11 +166,16 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 #conversation{position:relative;flex:1;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-gutter:stable both-edges;-webkit-overflow-scrolling:touch;padding:32px 24px 24px}
 #messages,#welcome{max-width:var(--measure);margin-left:auto;margin-right:auto}
 .welcome{padding:min(12vh,96px) 0 32px var(--gutter)}
-.welcome h2{margin:0 0 14px;max-width:12ch;font:700 clamp(40px,5.6vw,60px)/.98 var(--display);color:var(--evergreen)}
+.welcome h2{margin:0 0 14px;max-width:12ch;font:700 clamp(40px,5.6vw,60px)/.98 var(--display);color:var(--heading)}
 .welcome>p{margin:0;max-width:33em;font:400 18px/1.6 var(--serif);color:var(--moss)}
-.starters{display:flex;flex-wrap:wrap;gap:8px;margin-top:28px}
-.starters button{max-width:100%;padding:9px 15px;border:1px solid var(--line);border-radius:999px;background:var(--paper);color:var(--ink);font-size:14.5px;line-height:1.4;text-align:left}
-.starters button:hover:not(:disabled){border-color:var(--control);background:var(--fog-2)}
+/* Starters are the log before it begins: questions you could send, each on the rail with the
+   jade ring your requests carry. The ring fills as you point at one. */
+.starters{--lead:calc(var(--gutter) - 12px);position:relative;display:grid;gap:2px;max-width:calc(34rem + var(--gutter));margin:30px 0 0 calc(-1 * var(--gutter));padding-left:var(--lead)}
+.starters::before{content:"";position:absolute;left:13px;top:20px;bottom:20px;width:2px;border-radius:2px;background:var(--rail)}
+.starters button{position:relative;display:block;width:100%;min-height:40px;padding:9px 12px;border:0;border-radius:10px;background:transparent;color:var(--ink);font-size:15px;line-height:1.45;text-align:left}
+.starters button::before{content:"";position:absolute;left:calc(14px - var(--lead) - 6px);top:50%;width:12px;height:12px;margin-top:-6px;border:2px solid var(--jade-ink);border-radius:50%;background:var(--fog);transition:background .12s}
+.starters button:hover:not(:disabled){background:var(--fog-2)}
+.starters button:hover:not(:disabled)::before,.starters button:focus-visible::before{background:var(--jade-ink)}
 .starters button:disabled{opacity:.5}
 .choose-service{margin-top:28px}
 .choose-service>p{margin:0;font-size:15px;font-weight:600;color:var(--ink)}
@@ -219,7 +233,10 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 .editor button:disabled{opacity:.45}
 
 /* ---------- Veyra's work, folded: "Worked for 42s", then the steps on a rail ---------- */
-.work{margin:18px 0 0;padding-left:var(--gutter)}
+.work{position:relative;margin:18px 0 0;padding-left:var(--gutter)}
+/* The folded V marks where Veyra's part of the turn starts: the fold's head when there is one. */
+.work::before{content:"";position:absolute;left:0;top:2px;width:28px;height:28px;border-radius:8px;background:url(/veyra-icon.svg) center/cover}
+.work~.message.reply::before{display:none}
 .work-head{display:inline-flex;align-items:center;gap:8px;min-height:32px;margin-left:-8px;padding:4px 8px;border:0;border-radius:8px;background:transparent;color:var(--moss);font-size:14px;font-variant-numeric:tabular-nums;--icon:var(--i-chevron)}
 .work-head::after{width:16px;height:16px;transform:rotate(-90deg);transition:transform .15s}
 .work-head[aria-expanded=true]::after{transform:none}
@@ -343,15 +360,16 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 .tok-add{color:var(--tok-add)}.tok-remove{color:var(--tok-remove)}
 
 /* ---------- The composer ---------- */
-.chat-page footer{position:relative;flex-shrink:0;padding:6px 24px max(10px,env(safe-area-inset-bottom));background:var(--fog)}
+.chat-page footer{position:relative;flex-shrink:0;padding:6px 24px max(18px,env(safe-area-inset-bottom));background:var(--fog)}
 .chat-page footer>*{max-width:var(--measure);margin-left:auto;margin-right:auto}
 .jump{position:absolute;left:50%;top:-50px;z-index:2;display:flex;align-items:center;justify-content:center;width:38px;height:38px;margin-left:-19px;padding:0;border:1px solid var(--line);border-radius:50%;background:var(--paper);box-shadow:var(--float);color:var(--ink)}
 .jump::before{width:18px;height:18px}
 .jump:hover{border-color:var(--control)}
 #activity{margin-top:0;margin-bottom:8px;padding:0 6px;font-size:13.5px;color:var(--moss);font-variant-numeric:tabular-nums}
 .chat-page #activity:empty{display:none}
-#composer{position:relative;padding:8px 8px 8px 10px;background:var(--paper);border:1px solid var(--line);border-radius:26px;box-shadow:var(--float)}
-#composer:focus-within{border-color:var(--control)}
+/* A paper panel on a hairline, like every panel: it sits in the page, it doesn't float over it. */
+#composer{position:relative;padding:8px 8px 8px 10px;background:var(--paper);border:1px solid var(--control);border-radius:24px}
+#composer:focus-within{border-color:var(--jade-ink)}
 #composer.dropping{border-color:var(--jade-ink);box-shadow:0 0 0 3px #36b99547}
 #composer textarea{display:block;width:100%;min-height:44px;max-height:min(240px,calc(var(--chat-height,100dvh) * .35));padding:10px 8px 6px;border:0;outline:none;resize:none;overflow-y:auto;background:transparent;color:var(--ink);font-size:16px;line-height:1.5}
 #composer textarea::placeholder{color:var(--quiet)}
@@ -377,7 +395,6 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 .attachment img{display:block;width:100%;height:100%;border:1px solid var(--line);border-radius:12px;object-fit:cover}
 .attachment button{position:absolute;top:-6px;right:-6px;display:grid;place-items:center;width:22px;height:22px;padding:0;border:2px solid var(--paper);border-radius:50%;background:var(--ink);color:var(--paper);--icon:var(--i-close)}
 .attachment button::before{content:"";width:12px;height:12px;background:currentColor;-webkit-mask:var(--icon) center/contain no-repeat;mask:var(--icon) center/contain no-repeat}
-.hint{margin:6px 0 0;font-size:12.5px;color:var(--moss);text-align:center}
 
 /* ---------- Settings drawer (a bottom sheet on phones) ---------- */
 .settings>summary{display:none}
@@ -387,7 +404,7 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 @keyframes drawer{from{transform:translateX(24px);opacity:0}to{transform:none;opacity:1}}
 .menu-head{position:sticky;top:0;z-index:1;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:calc(20px + env(safe-area-inset-top)) 20px 16px 24px;background:var(--paper);border-bottom:1px solid var(--line)}
 .menu-head>div{min-width:0}
-.menu-title{margin:0;font:700 28px/1.05 var(--display);color:var(--evergreen)}
+.menu-title{margin:0;font:700 28px/1.05 var(--display);color:var(--heading)}
 #settings-status{margin:6px 0 0;font-size:13.5px;color:var(--moss);overflow-wrap:anywhere}
 .menu .menu-close{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;flex-shrink:0;padding:0;border:0;border-radius:10px;background:transparent;color:var(--evergreen)}
 .menu .menu-close::before{content:"";width:22px;height:22px;background:currentColor;-webkit-mask:var(--i-close) center/contain no-repeat;mask:var(--i-close) center/contain no-repeat}
@@ -415,7 +432,7 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 /* ---------- Dialogs ---------- */
 dialog{width:min(460px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;padding:26px;border:1px solid var(--line);border-radius:16px;background:var(--paper);color:var(--ink);box-shadow:var(--lift)}
 dialog::backdrop{background:var(--scrim)}
-.password-form h2{margin:0 0 10px;font:700 30px/1.05 var(--display);color:var(--evergreen)}
+.password-form h2{margin:0 0 10px;font:700 30px/1.05 var(--display);color:var(--heading)}
 .password-form p{margin:0 0 16px;font-size:14px;line-height:1.6;color:var(--moss)}
 .password-form label{display:block;margin:16px 0 7px;font-size:14px;font-weight:600}
 .password-form label span{font-weight:400;color:var(--moss)}
@@ -458,7 +475,8 @@ dialog::backdrop{background:var(--scrim)}
   .message[data-kind=update]{padding:22px 20px 20px}
   .message[data-kind=update]::before{display:none}
   .welcome{padding:6vh 0 24px}
-  .hint{display:none}
+  .work::before{display:none}
+  .starters{--lead:30px;margin-left:0}
   .menu{top:auto;left:0;width:auto;max-height:88%;border-radius:16px 16px 0 0}
   .settings[open] .menu{animation-name:sheet}
   .menu-head{padding-top:18px}
@@ -468,7 +486,7 @@ dialog::backdrop{background:var(--scrim)}
 /* ---------- Sign-in: one narrow paper panel on fog (DESIGN.md, Access) ---------- */
 .sign-in-page main{max-width:31rem;margin:0 auto;padding:56px 24px 48px}
 .sign-in-page .panel{padding:36px 40px 30px;background:var(--paper);border:1px solid var(--line);border-radius:16px}
-.sign-in-page h1{margin:0 0 12px;font:700 39px/1.05 var(--display);color:var(--evergreen);text-wrap:balance}
+.sign-in-page h1{margin:0 0 12px;font:700 39px/1.05 var(--display);color:var(--heading);text-wrap:balance}
 .sign-in-page .voice{margin:0;font:400 17px/1.65 var(--serif);color:var(--moss)}
 .sign-in{margin-top:26px}
 .sign-in .field{margin-top:18px}
