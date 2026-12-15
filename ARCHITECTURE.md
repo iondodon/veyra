@@ -15,9 +15,7 @@ first (from Python's `ensurepip`, else from `bootstrap.pypa.io`) when the system
 The Claude and Gemini subscriptions run official clients that Veyra downloads itself (below).
 
 Veyra runs on Linux and macOS with Python 3.10 or newer; `agent/START` and the supervisor refuse an
-older one. On Windows it runs inside WSL, where it is on Linux. A GitHub workflow
-(`.github/workflows/tests.yml`) runs every test on Linux and macOS with Python 3.10 for each push to
-`main`, and on macOS with the newest Python too.
+older one. On Windows it runs inside WSL, where it is on Linux.
 
 ## The contract between them
 
