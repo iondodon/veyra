@@ -373,6 +373,11 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 #composer.dropping{border-color:var(--jade-ink);box-shadow:0 0 0 3px #36b99547}
 #composer textarea{display:block;width:100%;min-height:44px;max-height:min(240px,calc(var(--chat-height,100dvh) * .35));padding:10px 8px 6px;border:0;outline:none;resize:none;overflow-y:auto;background:transparent;color:var(--ink);font-size:16px;line-height:1.5}
 #composer textarea::placeholder{color:var(--quiet)}
+/* While auto-approve is on, the composer says so in resin, with the way to turn it off. */
+#auto-approve-on{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 4px;padding:4px 4px 4px 12px;border:1px solid var(--resin-line);border-radius:16px;background:var(--resin-wash);color:var(--resin-ink);font-size:13px;font-weight:600}
+#auto-approve-on[hidden]{display:none}
+#auto-approve-off{min-height:30px;padding:4px 10px;border:0;border-radius:12px;background:transparent;color:var(--resin-ink);font-size:13px;font-weight:600;text-decoration:underline;text-underline-offset:2px}
+#auto-approve-off:hover:not(:disabled){background:var(--resin-hover)}
 .composer-row{display:flex;align-items:center;gap:4px}
 #attach{border-radius:50%;color:var(--moss)}
 #attach:hover:not(:disabled){color:var(--ink)}
@@ -426,7 +431,9 @@ html.chat-app,.chat-page{height:100%;overflow:hidden;overscroll-behavior:none}
 /* A switch: the track on the right shows the setting, jade when on. */
 .menu [role=switch]{position:relative;padding-right:68px}
 .menu [role=switch][aria-disabled=true]{opacity:.45;cursor:progress}
-#web-search-error{color:var(--rust)}
+#web-search-error,#auto-approve-error{color:var(--rust)}
+/* Auto-approve is a standing permission, so its track fills resin, like a command request. */
+.menu #auto-approve[aria-checked=true]::after{background:radial-gradient(circle at 28px 50%,var(--paper) 0 8px,transparent 8.5px),var(--resin-edge)}
 .menu .access-problem{color:var(--rust)}
 
 /* ---------- Dialogs ---------- */
@@ -444,7 +451,7 @@ dialog::backdrop{background:var(--scrim)}
 .password-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:8px}
 .password-actions button{min-height:44px;padding:9px 16px;border:1px solid var(--control);border-radius:10px;background:transparent;color:var(--evergreen);font-size:14.5px;font-weight:600}
 .password-actions button:hover:not(:disabled){background:var(--fog)}
-#password-save,#api-save{background:var(--evergreen);border-color:var(--evergreen);color:var(--on-evergreen)}
+#password-save,#api-save,#auto-approve-confirm{background:var(--evergreen);border-color:var(--evergreen);color:var(--on-evergreen)}
 .password-actions .danger{background:var(--rust);border-color:var(--rust);color:var(--paper)}
 .password-actions .danger:hover:not(:disabled){background:var(--rust);opacity:.9}
 .password-actions button:disabled{opacity:.45}

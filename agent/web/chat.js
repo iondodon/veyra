@@ -32,7 +32,7 @@ let notice = "";
 // Veyra's sign-in: whether a password is set, and until when sign-in is locked.
 let access = {password_set: true, locked_until: null};
 let stopping = false;       // A Stop request is on its way.
-const saving = {message: false, password: false, key: false, code: false, search: false, chat: false};
+const saving = {message: false, password: false, key: false, code: false, search: false, chat: false, approve: false};
 let searchSaves = 0;        // Web search switch saves, so status fetched before one can't flip it back.
 
 // The chat on screen: its id, 0 for a new chat that hasn't started, null until the first answer
@@ -230,7 +230,7 @@ function worked(turn, final) {
   if (!start || !end || end < start) return null;
   let waited = 0;
   turn.items.forEach((entry, index) => {
-    if (entry.kind !== "approval") return;
+    if (entry.kind !== "approval" || entry.auto) return;  // Auto-approve waited for no one.
     const answer = turn.items.slice(index + 1).find(item => item.role === "user");
     if (answer && Number(answer.at) >= Number(entry.at)) waited += Number(answer.at) - Number(entry.at);
   });
@@ -369,7 +369,7 @@ function approvalCommands(entry) {
 function approvalNode(entry, turn) {
   const commands = approvalCommands(entry);
   const count = commands.length === 1 ? "1 command" : commands.length + " commands";
-  const pending = Boolean(entry.approval_id) && entry.approval_id === status.approval_id;
+  const pending = !entry.auto && Boolean(entry.approval_id) && entry.approval_id === status.approval_id;
   const article = element("article", "message approval" + (pending ? "" : " past"));
   article.dataset.kind = "approval";
   article.append(element("div", "label", (pending ? "Veyra wants to run " : "Veyra asked to run ") + count + " on this computer"));
@@ -385,6 +385,8 @@ function approvalNode(entry, turn) {
       actions.append(node);
     }
     article.append(actions);
+  } else if (entry.auto) {
+    article.append(element("p", "outcome", "Auto-approve ran them."));
   } else {
     const index = turn.items.indexOf(entry);
     const answer = turn.items.slice(index + 1).find(item => item.role === "user");
@@ -1179,6 +1181,7 @@ function refresh() {
   $$("[data-theme-choice]").forEach(node => node.setAttribute("aria-checked", String(node.dataset.themeChoice === window.VeyraTheme.get())));
   signInControls(open, service);
   searchControls(service);
+  approveControls(service);
   showTitle();
 }
 
@@ -1250,6 +1253,18 @@ function searchControls(service) {
   });
   $("#web-search-wait").textContent = wait;
   $("#web-search-wait").hidden = !wait;
+}
+
+function approveControls(service) {
+  // Resin, like a command request: on means commands run without asking. It can change any time.
+  const on = service.auto_approve === true;
+  const switchNode = $("#auto-approve");
+  switchNode.setAttribute("aria-checked", String(on));
+  switchNode.querySelector("small").textContent = on ? "On" : "Off";
+  switchNode.setAttribute("aria-disabled", String(saving.approve));
+  switchNode.disabled = !connected || !status.ready;
+  $("#auto-approve-on").hidden = !on;
+  $("#auto-approve-off").disabled = saving.approve || !connected;
 }
 
 // Talking to the server -----------------------------------------------------------------
@@ -1587,6 +1602,65 @@ async function setWebSearch(enabled) {
   }
 }
 $$("[data-web-search]").forEach(node => node.addEventListener("click", () => setWebSearch((status.service || {}).web_search === false)));
+
+// Auto-approve ---------------------------------------------------------------------------
+
+const approveDialog = $("#auto-approve-dialog");
+
+async function setAutoApprove(enabled) {
+  if (saving.approve) return false;
+  const problem = $("#auto-approve-error");
+  problem.hidden = true;
+  problem.textContent = "";
+  saving.approve = true;
+  refresh();
+  try {
+    let response;
+    try {
+      response = await fetch("/api/auto-approve", {method: "POST", headers: headers(true), body: JSON.stringify({enabled})});
+    } catch {
+      throw new Error("Couldn’t reach Veyra, so auto-approve wasn’t changed. Please try again.");
+    }
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || typeof result.auto_approve !== "boolean") {
+      throw new Error(result.error || "Couldn’t change auto-approve. Please try again.");
+    }
+    status.service = {...status.service, auto_approve: result.auto_approve};
+    return true;
+  } catch (error) {
+    if (approveDialog.open) {
+      $("#auto-approve-status").textContent = error.message;
+    } else {
+      problem.textContent = error.message;
+      problem.hidden = false;
+      if (!settings.open) notice = error.message;
+    }
+    return false;
+  } finally {
+    saving.approve = false;
+    refresh();
+  }
+}
+
+// Turning it on asks first; turning it off doesn't.
+$("#auto-approve").addEventListener("click", () => {
+  if (saving.approve) return;
+  if ((status.service || {}).auto_approve === true) {
+    setAutoApprove(false);
+    return;
+  }
+  $("#auto-approve-status").textContent = "";
+  $("#auto-approve-confirm").disabled = false;
+  approveDialog.showModal();
+});
+$("#auto-approve-cancel").addEventListener("click", () => approveDialog.close());
+$("#auto-approve-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  $("#auto-approve-confirm").disabled = true;
+  if (await setAutoApprove(true)) approveDialog.close();
+  else $("#auto-approve-confirm").disabled = false;
+});
+$("#auto-approve-off").addEventListener("click", () => setAutoApprove(false));
 
 // Settings drawer -----------------------------------------------------------------------
 

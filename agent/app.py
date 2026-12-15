@@ -388,6 +388,16 @@ class App:
             return 409, {"error": problem}
         return 200, {"ok": True, "web_search": self.conversation.web_search()}
 
+    def set_auto_approve(self, payload):
+        """Settings → Auto-approve: run each new command request without asking, until Veyra restarts.
+        It changes at once, even while Veyra works: the next command request follows it."""
+        if not isinstance(payload, dict) or type(payload.get("enabled")) is not bool:
+            return 400, {"error": "Choose whether auto-approve is on or off."}
+        if not self.ready:
+            return 503, {"error": "Veyra is starting. Please wait a moment."}
+        self.conversation.set_auto_approve(payload["enabled"])
+        return 200, {"ok": True, "auto_approve": self.conversation.auto_approving}
+
     def picture(self, picture_id):
         """An image sent with a message, for the page: (status, bytes or answer, media type)."""
         found = self.pictures.load(picture_id)

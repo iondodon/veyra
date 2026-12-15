@@ -223,6 +223,7 @@ files it needs, `/api/version`, `/updates.js` and `/_health` answer.
 | `POST /api/cancel` | `{}`. Stops the message being handled; 409 when Veyra is idle. Status shows `stopping` and `working_seconds`. |
 | `POST /api/keys` | `{provider, key}`. |
 | `POST /api/sign-in-code` | `{code}`. The code a Claude or Google sign-in page showed, for the sign-in waiting for one; 409 says why it wasn't accepted. It never enters the chat log. |
+| `POST /api/auto-approve` | `{enabled}`: the Settings → Auto-approve switch. Each new command request runs at once, in every chat; one already waiting still waits. Kept in memory only, so every start of Veyra begins with it off. |
 | `POST /api/web-search` | `{enabled}`: the Settings → Web search switch. Saves the setting `/search on` and `/search off` change, without a chat message; 409 while Veyra works or a command request waits. |
 
 Each agent start is a new session with a new `ui_version`; open pages reload once their drafts are

@@ -62,6 +62,7 @@
       <button id="jump" class="jump i-down" type="button" aria-label="Jump to the latest message" hidden></button>
       <p id="activity" role="status"></p>
       <form id="composer" novalidate>
+        <p id="auto-approve-on" hidden><span>Auto-approve is on</span><button id="auto-approve-off" type="button">Turn off</button></p>
         <div id="attachments" class="attachments" hidden></div>
         <label for="message" class="sr-only">Message Veyra</label>
         <textarea id="message" rows="1" placeholder="Message Veyra"></textarea>
@@ -118,6 +119,12 @@
       <p id="web-search-wait" hidden></p>
       <p id="web-search-error" role="alert" hidden></p>
     </section>
+    <section class="menu-section" aria-labelledby="settings-commands">
+      <h3 id="settings-commands">Commands</h3>
+      <p id="auto-approve-note">Every command Veyra proposes waits for Run or Don’t run. Auto-approve runs them at once instead, in every chat, until Veyra restarts.</p>
+      <button id="auto-approve" type="button" role="switch" aria-checked="false" aria-describedby="auto-approve-note" disabled>Auto-approve commands<small aria-hidden="true">Off</small></button>
+      <p id="auto-approve-error" role="alert" hidden></p>
+    </section>
     <section class="menu-section" aria-labelledby="settings-look">
       <h3 id="settings-look">Appearance</h3>
       <p>Saved in this browser only.</p>
@@ -148,6 +155,17 @@
       <div class="password-actions">
         <button id="delete-cancel" type="button">Cancel</button>
         <button id="delete-confirm" class="danger" type="submit">Delete chat</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="auto-approve-dialog" aria-labelledby="auto-approve-title">
+    <form id="auto-approve-form" class="password-form" method="dialog">
+      <h2 id="auto-approve-title">Turn on auto-approve?</h2>
+      <p>Until Veyra restarts, every command it proposes runs at once, in every chat, with your access to this computer. A request already waiting still needs your answer. Stop ends a request at any time.</p>
+      <p id="auto-approve-status" role="status"></p>
+      <div class="password-actions">
+        <button id="auto-approve-cancel" type="button">Cancel</button>
+        <button id="auto-approve-confirm" type="submit">Turn on auto-approve</button>
       </div>
     </form>
   </dialog>

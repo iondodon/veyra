@@ -113,10 +113,15 @@ drawer over a dimmed chat. Settings open as a drawer from the right (a bottom sh
   written it reads "Worked for 40s" (time spent waiting for your approval doesn't count). A command
   request waiting for an answer shows below the closed fold, never inside it. A fold the owner
   opened or closed stays that way.
+- **Auto-approve** (Settings → Commands) runs each new command request at once, in every chat,
+  until Veyra restarts; it is never saved. Turning it on asks first, in a dialog that says what it
+  allows; turning it off doesn't. While it is on, a resin line at the top of the composer says
+  "Auto-approve is on" with Turn off. Each request it ran stays in the fold as a resin slip that
+  ends "Auto-approve ran them."
 
 On/off settings are switches that save as soon as they flip: no Save button, nothing added to the
-log. The track sits on the right and fills jade ink when on; a small line under the name says On or
-Off. While a switch saves it dims but keeps focus. When it can't change yet (Veyra is working, or a
+log. The track sits on the right and fills jade ink when on (resin for Auto-approve, a standing
+permission); a small line under the name says On or Off. While a switch saves it dims but keeps focus. When it can't change yet (Veyra is working, or a
 command request waits), it dims with a moss line saying why. A failed save leaves it as it was, with
 a short rust line under it.
 

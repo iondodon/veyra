@@ -1,6 +1,6 @@
 {
-  "summary": "What Veyra does on the way to a reply stays folded until you open it.",
-  "instructions": "Nothing to set up. While Veyra works, its commands and their output stay folded under one line that shows the time and how many commands ran; the reply appears below it as it is written. A command request waiting for your answer shows below the fold, so Run and Don't run are always in view. Open the line to see the steps; it stays as you left it. To check it works: ask how much disk space is free, run the command, and watch the fold stay closed while Veyra works.",
+  "summary": "Auto-approve: commands can run without asking, until Veyra restarts.",
+  "instructions": "Turn it on in Settings, Commands, Auto-approve commands; it asks you to confirm first. While it is on, the message box says Auto-approve is on, with Turn off, and each command Veyra proposes runs at once, in every chat. A request already waiting still needs your answer, Stop still ends a request, and every new version of Veyra starts with it off. What ran stays folded under the line that shows the time and how many commands ran, each request marked Auto-approve ran them. To check it works: turn it on, ask how much disk space is free, and the command runs without a Run button.",
   "links": [
     {
       "label": "Chat",

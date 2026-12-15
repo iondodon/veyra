@@ -122,6 +122,9 @@ class Conversation:
         self.sign_ins = {}                  # service -> SignIn
         # Offer the service's own web search: on unless the owner turned it off.
         self.searching = settings.setting(SEARCH_SETTING, True) is not False
+        # Auto-approve runs each new command request without asking. It is never saved: every start of
+        # Veyra (every new version) begins with it off.
+        self.auto_approving = False
         self.status = {}
         self.changed()
 
@@ -138,6 +141,7 @@ class Conversation:
             "approval_id": self.pending.id if self.pending else None,
             "approval_chat": self.pending.chat if self.pending else None,
             "web_search": self.web_search(),
+            "auto_approve": self.auto_approving,
             "images": bool(getattr(self.provider, "images", False)) if self.provider else None,
         }
         self.notify()
@@ -306,7 +310,7 @@ class Conversation:
             # The model kept nothing of a question that failed or was stopped, so it can be asked again.
             self.save_memory()
             raise
-        self.show(reply)
+        self.carry_on(reply)
 
     def answer(self, approved, approval_id):
         if not self.pending or approval_id != self.pending.id:
@@ -322,17 +326,38 @@ class Conversation:
                 self.provider.recall(self.provider.remember()[:self.marks[str(question)]])
             self.save_memory()
             return self.post("Command request denied. No commands were run.")
+        self.carry_on(self.provider.report(self.instructions, self.execute(approval.commands),
+                                           web_search=self.web_search()))
+
+    def execute(self, approved):
+        """Run approved commands in turn and return their results."""
         results = []
-        for command in approval.commands:
+        for command in approved:
+            cancellation.current().check()  # Stopped: the rest don't run, and the model isn't told.
             self.post("$ " + command, role="tool", kind="command")
             result = self.run_command(command, cwd=self.root)
             result.stdout, result.stderr = self.vault.redact(result.stdout), self.vault.redact(result.stderr)
             results.append(result)
             self.post(commands.describe(result), role="tool", kind="output")
-            cancellation.current().check()  # Stopped: the rest don't run, and the model isn't told.
-        self.show(self.provider.report(self.instructions, results, web_search=self.web_search()))
+        cancellation.current().check()
+        return results
+
+    def carry_on(self, reply):
+        """Show a reply. While auto-approve runs what each one asks for, report the results to the
+        model and show what it says next, until a reply asks for nothing (or waits for the owner)."""
+        while to_run := self.show(reply):
+            reply = self.provider.report(self.instructions, self.execute(to_run), web_search=self.web_search())
+
+    def set_auto_approve(self, wanted):
+        """Settings → Auto-approve. It applies to the next command request: one already waiting still
+        waits for the owner. Safe while Veyra works, which reads it as each reply arrives."""
+        self.auto_approving = bool(wanted)
+        self.status = {**self.status, "auto_approve": self.auto_approving}
+        self.notify()
 
     def show(self, reply):
+        """Post a reply. Returns the commands it asks for when auto-approve runs them at once;
+        otherwise they wait for the owner's answer and this returns nothing."""
         if self.provider.model != self.shown_model:
             # Claude Code reports the model an alias such as "sonnet" resolved to.
             self.shown_model = self.provider.model
@@ -344,11 +369,17 @@ class Conversation:
         if text or search:
             # What the service searched travels with the reply, so the page lists it underneath.
             self.post(text, **({"search": search} if search else {}))
+        if reply.commands and self.auto_approving:
+            # Recorded like any request, so the chat shows what ran and why.
+            self.post("Auto-approve ran these commands:\n\n" + "\n".join("$ " + c for c in reply.commands),
+                      kind="approval", auto=True, commands=list(reply.commands))
+            return list(reply.commands)
         if reply.commands:
             self.pending = Approval(list(reply.commands), self.chat)
             self.changed()
             self.post("Veyra wants to run these commands:\n\n" + "\n".join("$ " + c for c in reply.commands),
                       kind="approval", approval_id=self.pending.id, commands=self.pending.commands)
+        return None
 
     # Web search --------------------------------------------------------------------------
 

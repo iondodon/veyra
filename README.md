@@ -42,6 +42,8 @@ publisher into `state/tools/` and checks it against the publisher's checksum; la
 
 Describe what you want in chat. Veyra proposes commands for your approval, implements the change, tests
 it, and commits the next version. The new version starts automatically and tells you what changed.
+To let commands run without asking, turn on **Settings → Commands → Auto-approve commands**; it lasts
+until Veyra restarts, and Stop still ends a request.
 
 The chat works like other chat apps. Keep as many chats as you like in the sidebar; each is named after
 its first question and keeps its own memory with the model. Replies appear as they are written and are

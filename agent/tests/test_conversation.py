@@ -70,7 +70,7 @@ class FirstStart(ConversationTest):
         self.assertIn("API key form", self.events[-1]["text"])
         self.assertEqual(self.conversation.status, {"provider": None, "model": None, "connected": False,
                                                     "sign_in_url": None, "code_shown_by": None, "pastes": None,
-                                                    "approval_id": None, "approval_chat": None, "web_search": True,
+                                                    "approval_id": None, "approval_chat": None, "web_search": True, "auto_approve": False,
                                                     "images": None})
         self.assertEqual(self.world.logins + [p.name for p in self.world.created], [])
 
@@ -108,6 +108,57 @@ class Approvals(ConversationTest):
         self.assertEqual([r.command for r in self.world.provider.reported[0]], ["ls", "pwd"])
         self.say("Approve these commands.", approval["approval_id"])
         self.assertEqual(self.ran, ["ls", "pwd"], "An approval must never run twice.")
+
+    def test_auto_approve_runs_each_new_request_until_turned_off(self):
+        self.connect_api()
+        self.assertIs(self.conversation.status["auto_approve"], False)
+        self.conversation.set_auto_approve(True)
+        self.assertIs(self.conversation.status["auto_approve"], True)
+        self.world.replies[:] = [Reply("Let me look.", ["ls"]), Reply("And here.", ["pwd", "id"]), Reply("All done.", [])]
+        self.say("What's here?")
+        self.assertEqual(self.ran, ["ls", "pwd", "id"])
+        self.assertEqual([[r.command for r in results] for results in self.world.provider.reported], [["ls"], ["pwd", "id"]])
+        self.assertIsNone(self.conversation.status["approval_id"])
+        requests = [event for event in self.events if event["kind"] == "approval"]
+        self.assertEqual([event["commands"] for event in requests], [["ls"], ["pwd", "id"]])
+        # Recorded like any request, marked as run by auto-approve, with nothing left to answer.
+        self.assertTrue(all(event["auto"] and "approval_id" not in event for event in requests))
+        self.assertEqual(self.texts()[-1], "All done.")
+        self.conversation.set_auto_approve(False)
+        self.world.replies[:] = [Reply("", ["rm -rf build"])]
+        self.say("Clean up")
+        self.assertEqual(self.ran, ["ls", "pwd", "id"])
+        self.assertTrue(self.conversation.status["approval_id"])
+
+    def test_auto_approve_leaves_a_waiting_request_to_the_owner(self):
+        self.connect_api()
+        self.world.replies[:] = [Reply("Let me look.", ["ls"]), Reply("Now this.", ["pwd"]), Reply("Done.", [])]
+        self.say("What's here?")
+        waiting = self.conversation.status["approval_id"]
+        self.conversation.set_auto_approve(True)
+        self.assertEqual(self.conversation.status["approval_id"], waiting)
+        self.assertEqual(self.ran, [])
+        self.approve()  # The owner answers that one; the next request runs at once.
+        self.assertEqual(self.ran, ["ls", "pwd"])
+        self.assertEqual(self.texts()[-1], "Done.")
+
+    def test_stopping_under_auto_approve_runs_no_more(self):
+        self.connect_api()
+        self.conversation.set_auto_approve(True)
+        self.world.replies[:] = [Reply("Running both.", ["first", "second"]), Reply("Never asked.", ["third"])]
+        job = Cancellation()
+
+        def run_command(command, cwd):
+            self.ran.append(command)
+            job.cancel()  # The owner stops while the first command runs.
+            return CommandResult(command, "partial", "", None, stopped=True)
+        self.conversation.run_command = run_command
+        with scope(job):
+            self.say("Do it")
+        self.assertEqual(self.ran, ["first"])
+        self.assertEqual(self.texts()[-1], STOPPED)
+        self.assertEqual(self.world.provider.reported, [])
+        self.assertIsNone(self.conversation.status["approval_id"])
 
     def test_denial_runs_nothing_and_forgets_the_context(self):
         self.connect_api()
@@ -397,7 +448,7 @@ class LoggingOut(ConversationTest):
         self.assertEqual(self.world.logouts, ["chatgpt"])
         self.assertEqual(self.conversation.status, {"provider": None, "model": None, "connected": False,
                                                     "sign_in_url": None, "code_shown_by": None, "pastes": None,
-                                                    "approval_id": None, "approval_chat": None, "web_search": True,
+                                                    "approval_id": None, "approval_chat": None, "web_search": True, "auto_approve": False,
                                                     "images": None})
         self.assertEqual(self.events[-1]["kind"], "setup")
         self.assertTrue(self.events[-1]["text"].startswith("Signed out of ChatGPT."))

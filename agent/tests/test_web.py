@@ -118,7 +118,7 @@ class Chat(WebTest):
     def test_initial_status_has_no_service(self):
         status = self.events()["status"]
         self.assertEqual(status["service"], {"provider": None, "model": None, "connected": False, "sign_in_url": None,
-                                             "code_shown_by": None, "pastes": None, "web_search": True,
+                                             "code_shown_by": None, "pastes": None, "web_search": True, "auto_approve": False,
                                              "sign_in_step": None, "images": None})
         self.assertTrue(status["ready"])
         self.assertNotIn("local_client", status)
@@ -480,6 +480,54 @@ class WebSearchSwitch(WebTest):
         self.assertEqual(provider.forgotten, forgotten)
 
 
+class AutoApproveSwitch(WebTest):
+    """Settings → Auto-approve: POST /api/auto-approve, never saved, so every start begins with it off."""
+
+    def switch(self, enabled):
+        return self.request("POST", "/api/auto-approve", {"enabled": enabled})
+
+    def approving(self):
+        return self.events()["status"]["service"]["auto_approve"]
+
+    def test_checked(self):
+        for body in ({"enabled": "on"}, {"on": True}, [True]):
+            self.assertEqual(self.request("POST", "/api/auto-approve", body)[0], 400)
+        self.assertIs(self.approving(), False)
+
+    def test_runs_requests_at_once_and_is_off_after_a_restart(self):
+        self.world.signed["claude"] = True
+        self.say("Use my Claude subscription.")
+        before = len(self.events()["events"])
+        self.assertEqual(self.switch(True)[:2], (200, {"ok": True, "auto_approve": True}))
+        self.assertIs(self.approving(), True)
+        self.assertEqual(len(self.events()["events"]), before, "The switch adds nothing to the chat.")
+        self.world.replies[:] = [Reply("Let me look.", ["ls"]), Reply("All done.", [])]
+        self.say("What's here?")
+        self.assertEqual(self.ran, ["ls"])
+        self.assertIsNone(self.events()["status"]["approval_id"])
+        self.stop()
+        self.start()
+        self.assertIs(self.approving(), False)
+
+    def test_changes_while_veyra_works(self):
+        self.world.signed["claude"] = True
+        self.say("Use my Claude subscription.")
+        provider = self.world.provider
+        started, release = threading.Event(), threading.Event()
+
+        def ask(instructions, text, **options):
+            started.set()
+            release.wait(5)
+            return Reply("Let me look.", ["ls"])
+        provider.ask = ask
+        self.assertEqual(self.request("POST", "/api/messages", {"text": "Think"})[0], 202)
+        self.assertTrue(started.wait(5))
+        self.assertEqual(self.switch(True)[:2], (200, {"ok": True, "auto_approve": True}))
+        release.set()
+        wait_for(lambda: not self.app.busy)
+        self.assertEqual(self.ran, ["ls"], "The reply that arrived after the switch ran at once.")
+
+
 class Pages(unittest.TestCase):
     def test_pages_are_routed_by_name_and_fonts_are_served(self):
         pages = load_pages()
@@ -528,6 +576,16 @@ class Pages(unittest.TestCase):
         self.assertNotIn("data-message", switch)
         self.assertNotIn('"/search', html + script)
         self.assertIn('fetch("/api/web-search"', script)
+
+    def test_auto_approve_asks_before_it_turns_on(self):
+        web = Path(__file__).resolve().parents[1] / "web"
+        html, script = (web / "chat.html").read_text(), (web / "chat.js").read_text()
+        switch = re.search(r'<button id="auto-approve"[^>]*>', html).group(0)
+        self.assertIn('role="switch"', switch)
+        self.assertIn('aria-checked="false"', switch)
+        self.assertIn('<dialog id="auto-approve-dialog"', html)
+        self.assertIn('fetch("/api/auto-approve"', script)
+        self.assertNotIn("confirm(", script)
 
     def test_stylesheet_uses_only_bundled_fonts_with_licenses(self):
         web = Path(__file__).resolve().parents[1] / "web"

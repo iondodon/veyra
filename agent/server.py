@@ -214,6 +214,7 @@ def handler(web):
             accounts = {"/api/sign-in": self.sign_in, "/api/sign-out": self.sign_out, PASSWORD: self.set_password}
             actions = {"/api/messages": app.submit, "/api/cancel": app.cancel, "/api/keys": app.save_key,
                        "/api/sign-in-code": app.sign_in_code, "/api/web-search": app.set_web_search,
+                       "/api/auto-approve": app.set_auto_approve,
                        "/api/chats/rename": app.rename_chat, "/api/chats/delete": app.delete_chat,
                        "/api/model": app.set_model}
             if path not in accounts and path not in actions:
