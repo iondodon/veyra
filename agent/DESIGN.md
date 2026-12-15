@@ -108,9 +108,11 @@ drawer over a dimmed chat. Settings open as a drawer from the right (a bottom sh
   wait above the text as 64px thumbnails with a remove button. Below the text sit + , the picker
   (the service and its model, opening a menu of models, services and the web search switch) and the
   round Send button. When the reader has scrolled up, a round "Jump to latest" button floats above it.
-- **Work folds.** While Veyra works, the fold is open and its head counts the seconds; once the reply
-  is written it closes to "Worked for 40s" (time spent waiting for your approval doesn't count). A
-  fold the owner opened or closed stays that way.
+- **Work folds.** The fold is closed until the owner opens it, even while Veyra works: its head
+  counts the seconds and the commands run ("Working 0:12", "Ran 2 commands"), and once the reply is
+  written it reads "Worked for 40s" (time spent waiting for your approval doesn't count). A command
+  request waiting for an answer shows below the closed fold, never inside it. A fold the owner
+  opened or closed stays that way.
 
 On/off settings are switches that save as soon as they flip: no Save button, nothing added to the
 log. The track sits on the right and fills jade ink when on; a small line under the name says On or

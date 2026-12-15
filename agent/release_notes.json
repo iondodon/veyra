@@ -1,6 +1,6 @@
 {
-  "summary": "The chat now works like the ChatGPT, Claude and Gemini apps.",
-  "instructions": "Your chats are in the sidebar; New chat starts another, and each chat's menu renames or deletes it. Replies now appear as they are written, with headings, lists, tables and code you can copy. Hover over a message to copy it, edit your question or ask again; a request that failed or was stopped can be tried again. Attach images with + or by pasting them (ChatGPT and the OpenAI, Anthropic and Gemini APIs read them). The picker beside + chooses the model; changing it starts the open chat afresh with the model. Settings → Appearance turns on dark mode.",
+  "summary": "What Veyra does on the way to a reply stays folded until you open it.",
+  "instructions": "Nothing to set up. While Veyra works, its commands and their output stay folded under one line that shows the time and how many commands ran; the reply appears below it as it is written. A command request waiting for your answer shows below the fold, so Run and Don't run are always in view. Open the line to see the steps; it stays as you left it. To check it works: ask how much disk space is free, run the command, and watch the fold stay closed while Veyra works.",
   "links": [
     {
       "label": "Chat",

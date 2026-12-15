@@ -136,6 +136,11 @@ function shape(turn, last) {
   const waiting = turn.items.some(entry => entry.kind === "approval" && entry.approval_id === status.approval_id);
   const ran = turn.items.some(entry => entry.role === "tool");
   if (!ran) return {live, waiting, steps: null, rest: turn.items};
+  if (waiting) {
+    // The fold stays closed, so the request waiting for an answer shows below it, in view.
+    const asking = turn.items.findIndex(entry => entry.kind === "approval" && entry.approval_id === status.approval_id);
+    return {live, waiting, steps: asking > 0 ? turn.items.slice(0, asking) : null, rest: turn.items.slice(asking)};
+  }
   let final = -1;
   if (!live && !waiting) {
     for (let index = turn.items.length - 1; index >= 0; index -= 1) {
@@ -187,7 +192,8 @@ function answered(turn, answer) {
 
 function work(turn, steps, live, waiting, final) {
   const box = element("div", "work");
-  const open = waiting || (folds.has(turn.key) ? folds.get(turn.key) : live);
+  // Closed until the owner opens it, even while Veyra works: the head shows the clock and commands.
+  const open = folds.has(turn.key) ? folds.get(turn.key) : false;
   const head = button("work-head");
   head.setAttribute("aria-expanded", String(open));
   if (waiting) {
