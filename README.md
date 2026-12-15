@@ -20,7 +20,7 @@ Veyra runs on Linux and macOS. It needs Git and Python 3.10 or newer with `venv`
   and allow ports 8397 and 8398 through the firewall.
 
 ```bash
-./supervisor/supervisor
+./supervisor/START
 ```
 
 `agent/START` prepares Python's environment, installing pip first if the system's Python has none.

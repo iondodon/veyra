@@ -45,7 +45,7 @@ back to an older version on its own: the owner decides that on the recovery page
 
 | File | Job |
 |---|---|
-| `supervisor` | Entry point: the single-instance lock, the recovery server, then the main loop. |
+| `START` | Entry point: the single-instance lock, the recovery server, then the main loop. |
 | `lifecycle.py` | Validates each new commit, starts and stops `agent/START`, listens for `READY=1`, restarts it after a crash. |
 | `repository.py` | Read-only Git questions: the checked-out commit and changes under `agent/`. |
 | `recovery.py` | Retry, discard and restore, each confirmed through a short-lived preview. |

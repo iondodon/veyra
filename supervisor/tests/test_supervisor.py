@@ -33,7 +33,7 @@ class SupervisorProcessTests(unittest.TestCase):
 
     def launch(self, port=None):
         process = subprocess.Popen(
-            [sys.executable, str(self.root / "supervisor/supervisor")],
+            [sys.executable, str(self.root / "supervisor/START")],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             env={**os.environ, "VEYRA_RECOVERY_PORT": str(port or self.port), "VEYRA_WEB_PORT": str(self.web_port),
                  "VEYRA_TEST_PID_FILE": str(self.pid_file)})
@@ -145,7 +145,7 @@ class SupervisorProcessTests(unittest.TestCase):
     def test_the_recovery_port_must_be_a_port_number(self):
         for env in ({"VEYRA_RECOVERY_PORT": "nope"}, {"VEYRA_RECOVERY_PORT": "70000"}):
             with self.subTest(env=env):
-                process = subprocess.run([sys.executable, str(self.root / "supervisor/supervisor")],
+                process = subprocess.run([sys.executable, str(self.root / "supervisor/START")],
                                          capture_output=True, timeout=10, env={**os.environ, **env})
                 self.assertEqual(process.returncode, 1)
                 self.assertIn(b"Veyra couldn't start", process.stderr)
@@ -168,7 +168,7 @@ class SupervisorProcessTests(unittest.TestCase):
 
 class PythonVersionTests(unittest.TestCase):
     def test_an_older_python_than_3_10_is_refused_before_anything_starts(self):
-        supervisor = Path(__file__).resolve().parents[1] / "supervisor"
+        supervisor = Path(__file__).resolve().parents[1] / "START"
         with patch.object(sys, "version_info", (3, 9, 6, "final", 0)), self.assertRaises(SystemExit) as stopped:
             runpy.run_path(str(supervisor))
         self.assertIn("Veyra needs Python 3.10 or newer", str(stopped.exception.code))
