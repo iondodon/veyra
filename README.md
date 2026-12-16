@@ -32,7 +32,7 @@ next version, which starts on its own and tells you what changed.
 If a version won't start, open recovery at port 8398 (Veyra doesn't link to it, so bookmark it) to
 retry, discard uncommitted changes, or go back to the last working version. To reset a lost password,
 delete `state/secrets/sign-in.json` for Veyra's or `state/supervisor/access.json` for recovery's; the
-next visitor sets a new one. **Ctrl+C** stops Veyra.
+next visitor sets a new one.
 
 [ARCHITECTURE.md](ARCHITECTURE.md) explains how `agent/`, `supervisor/` and `state/` fit together, with
 the details of signing in, services, web search and recovery.
