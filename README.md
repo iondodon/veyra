@@ -25,9 +25,7 @@ isn't encrypted, so on networks you don't trust, connect through a tunnel such a
 ## Use
 
 Describe what you want. Veyra proposes commands for your approval, then builds, tests and commits the
-next version, which starts on its own and tells you what changed. **Settings → Commands →
-Auto-approve commands** runs commands without asking until Veyra restarts, and **Stop** ends a request
-at any time.
+next version, which starts on its own and tells you what changed.
 
 The chat works like other chat apps: chats in a sidebar, formatted replies as they're written, edits
 and new replies, images, a model picker, and light or dark. Web search is on for every service; the
