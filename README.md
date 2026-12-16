@@ -6,8 +6,7 @@ and ask it to build and test improvements to itself. Each version is a Git commi
 ## Start
 
 Veyra runs on Linux and macOS with Git and Python 3.10 or newer (with `venv`). On Windows, run Veyra
-inside WSL; for other devices, turn on WSL's
-[mirrored networking](https://learn.microsoft.com/windows/wsl/networking#mirrored-mode-networking).
+inside WSL.
 
 ```bash
 ./supervisor/START
