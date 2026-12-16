@@ -8,7 +8,7 @@ PYTHON="$VENV/bin/python"
 GET_PIP="https://bootstrap.pypa.io/get-pip.py"
 
 fail() { echo "[agent] $1" >&2; exit 2; }
-# Veyra needs Python 3.10 or newer (macOS's own python3 is older: see the README).
+# Veyra needs Python 3.10 or newer (macOS's own python3 is older).
 new_enough() { "$1" -c 'import sys; sys.exit(sys.version_info < (3, 10))' >/dev/null 2>&1; }
 
 if [ ! -x "$PYTHON" ]; then
