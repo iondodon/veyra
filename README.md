@@ -16,8 +16,7 @@ inside WSL; for other devices, turn on WSL's
 1. Open **http://localhost:8397** and set Veyra's password.
 2. Open **http://localhost:8398** and set the recovery password.
 3. In **Settings**, choose a ChatGPT, Claude or Gemini subscription, or the OpenAI, Anthropic or
-   Gemini API. There is no default, and Veyra never switches to API billing on its own. Save API keys
-   only in **Settings → API keys**, never in chat.
+   Gemini API. Save API keys only in **Settings → API keys**, never in chat.
 
 Set both passwords right away: whoever opens an address first sets its password. Other devices use
 `http://COMPUTER_IP:8397` and `http://COMPUTER_IP:8398` once a firewall lets both ports through. HTTP
