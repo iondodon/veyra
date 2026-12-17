@@ -1,6 +1,6 @@
 {
-  "summary": "Auto-approve: commands can run without asking, until Veyra restarts.",
-  "instructions": "Turn it on in Settings, Commands, Auto-approve commands; it asks you to confirm first. While it is on, the message box says Auto-approve is on, with Turn off, and each command Veyra proposes runs at once, in every chat. A request already waiting still needs your answer, Stop still ends a request, and every new version of Veyra starts with it off. What ran stays folded under the line that shows the time and how many commands ran, each request marked Auto-approve ran them. To check it works: turn it on, ask how much disk space is free, and the command runs without a Run button.",
+  "summary": "An open work fold keeps its head at the top as you scroll, so you can close it from anywhere.",
+  "instructions": "Nothing to set up. Open the line under one of your messages (Worked for 40s, Ran 3 commands) and scroll down through the steps: the line stays at the top of the chat, with a thin edge under it. Click or tap it there to close the fold; it stays where it is and the reply comes up right under it. Once you scroll past the steps, the line leaves with them.",
   "links": [
     {
       "label": "Chat",

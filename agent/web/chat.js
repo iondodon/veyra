@@ -213,14 +213,34 @@ function work(turn, steps, live, waiting, final) {
     if (entry.role === "user" && answered(turn, entry)) continue;
     list.append(entryNode(entry, turn, {step: true}));
   }
+  // Open, the head stays at the top while the steps scroll under it (chat.css): it closes from anywhere.
+  const bar = element("div", "work-bar");
+  bar.append(head);
   head.addEventListener("click", () => {
     const opening = head.getAttribute("aria-expanded") !== "true";
+    // Closed from further down, the head stays where it was clicked, with the reply under it.
+    const pinned = !opening && box.getBoundingClientRect().top < conversation.getBoundingClientRect().top;
+    const was = head.getBoundingClientRect().top;
     folds.set(turn.key, opening);
     head.setAttribute("aria-expanded", String(opening));
     list.hidden = !opening;
+    if (pinned) conversation.scrollTop += head.getBoundingClientRect().top - was;
+    pinHeads();
   });
-  box.append(head, list);
+  box.append(bar, list);
   return box;
+}
+
+function pinHeads() {
+  // An open fold's head held at the top, below where it sits, while its steps scroll under it gets an
+  // edge (chat.css).
+  const top = conversation.getBoundingClientRect().top;
+  for (const bar of conversation.querySelectorAll(".work-bar")) {
+    const open = bar.firstElementChild.getAttribute("aria-expanded") === "true";
+    if (!open && !bar.classList.contains("pinned")) continue;
+    const box = bar.getBoundingClientRect();
+    bar.classList.toggle("pinned", open && box.top > bar.parentElement.getBoundingClientRect().top + 0.5 && box.bottom > top);
+  }
 }
 
 function worked(turn, final) {
@@ -638,6 +658,7 @@ function renderLog() {
   renderLive(turns);
   $("#welcome").hidden = viewing === null || !(viewing === 0 || (loaded && !entries.length));
   if (follow) scrollToLatest();
+  pinHeads();
   showJump();
   refresh();
 }
@@ -1066,6 +1087,7 @@ function showJump() {
 }
 
 conversation.addEventListener("scroll", () => {
+  pinHeads();
   // A keyboard or composer resize changes the scroll range, not the reader's intent.
   if (conversation.clientHeight !== conversationHeight) return;
   following = conversation.scrollHeight - conversation.clientHeight - conversation.scrollTop <= 32;

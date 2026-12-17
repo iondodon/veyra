@@ -112,7 +112,9 @@ drawer over a dimmed chat. Settings open as a drawer from the right (a bottom sh
   counts the seconds and the commands run ("Working 0:12", "Ran 2 commands"), and once the reply is
   written it reads "Worked for 40s" (time spent waiting for your approval doesn't count). A command
   request waiting for an answer shows below the closed fold, never inside it. A fold the owner
-  opened or closed stays that way.
+  opened or closed stays that way. Open, its head stays at the top while the steps scroll under it,
+  with a hairline beneath, so it closes from anywhere; closed there, it keeps its place and the reply
+  comes up under it.
 - **Auto-approve** (Settings → Commands) runs each new command request at once, in every chat,
   until Veyra restarts; it is never saved. Turning it on asks first, in a dialog that says what it
   allows; turning it off doesn't. While it is on, a resin line at the top of the composer says
